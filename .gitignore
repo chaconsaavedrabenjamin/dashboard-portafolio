@@ -1,0 +1,23 @@
+# Entornos virtuales
+venv/
+.venv/
+env/
+
+# Python
+__pycache__/
+*.pyc
+
+# Secretos: NUNCA subir credenciales
+.streamlit/secrets.toml
+.env
+.env.*
+!.env.example
+
+# Node / dependencias ajenas al proyecto
+node_modules/
+
+# Config local del editor/agente
+.claude/
+
+# Sistema
+.DS_Store

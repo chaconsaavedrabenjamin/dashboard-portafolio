@@ -1,0 +1,465 @@
+"""
+📊 Dashboard de Análisis de Portafolio de Acciones
+==================================================
+
+Analiza un portafolio con datos de Yahoo Finance y emite un veredicto
+automatizado (COMPRAR / MANTENER / VENDER) por acción usando 4 criterios
+técnicos (RSI, cruce SMA50/200, MACD y Bandas de Bollinger).
+
+Además permite definir OBJETIVOS DE PRECIO de compra/venta por acción y
+recibir ALERTAS visuales y por email cuando el precio los cruza.
+
+La lógica de análisis y notificaciones vive en `analysis.py` y `notifications.py`
+para poder reutilizarla desde el vigilante en segundo plano (`alert_checker.py`).
+"""
+
+from __future__ import annotations
+
+import io
+from datetime import datetime
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from plotly.subplots import make_subplots
+
+import analysis
+import auth
+import notifications
+
+# ---------------------------------------------------------------------------
+# 1. CONFIGURACIÓN GENERAL DE LA PÁGINA
+# ---------------------------------------------------------------------------
+st.set_page_config(
+    page_title="Dashboard de Portafolio",
+    page_icon="📊",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+st.markdown(
+    """
+    <style>
+        .stMetric {
+            background-color: #1c1f26;
+            border: 1px solid #2b2f3a;
+            border-radius: 12px;
+            padding: 16px 18px;
+        }
+        .block-container { padding-top: 2rem; }
+        h1, h2, h3 { color: #fafafa; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+COLOR_VEREDICTO = {"COMPRAR": "#26a69a", "MANTENER": "#f6c744", "VENDER": "#ef5350"}
+
+# ---------------------------------------------------------------------------
+# 1b. PUERTA DE ACCESO (login): nada se renderiza sin autenticación
+# ---------------------------------------------------------------------------
+if not auth.requerir_login():
+    st.stop()
+
+# Usuario ya autenticado: mostramos su sesión y el botón de cerrar sesión.
+auth.barra_usuario()
+
+
+# ---------------------------------------------------------------------------
+# 2. DESCARGA CACHEADA (envuelve las funciones puras de analysis.py)
+# ---------------------------------------------------------------------------
+@st.cache_data(ttl=60 * 60, show_spinner=False)
+def descargar_historico(ticker: str, periodo: str = "2y") -> pd.DataFrame:
+    return analysis.descargar_historico(ticker, periodo)
+
+
+@st.cache_data(ttl=60 * 60, show_spinner=False)
+def obtener_info_fundamental(ticker: str) -> dict:
+    return analysis.obtener_info_fundamental(ticker)
+
+
+# ---------------------------------------------------------------------------
+# 3. GRÁFICOS INTERACTIVOS (Plotly)
+# ---------------------------------------------------------------------------
+def construir_grafico(df: pd.DataFrame, ticker: str,
+                      objetivo_compra: float | None = None,
+                      objetivo_venta: float | None = None) -> go.Figure:
+    """Velas + SMA + Bollinger, MACD y RSI, con líneas de objetivo opcionales."""
+    fig = make_subplots(
+        rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.04,
+        row_heights=[0.6, 0.2, 0.2],
+        subplot_titles=(f"{ticker} — Precio, SMA y Bollinger", "MACD", "RSI (14)"),
+    )
+
+    # Fila 1: velas + medias + bandas
+    fig.add_trace(go.Candlestick(
+        x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"],
+        name="Precio", increasing_line_color="#26a69a", decreasing_line_color="#ef5350",
+    ), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.index, y=df["SMA50"], name="SMA 50",
+                             line=dict(color="#f6c744", width=1.2)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.index, y=df["SMA200"], name="SMA 200",
+                             line=dict(color="#42a5f5", width=1.2)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.index, y=df["BB_sup"], name="Bollinger sup.",
+                             line=dict(color="#7e57c2", width=0.8, dash="dot")), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df.index, y=df["BB_inf"], name="Bollinger inf.",
+                             line=dict(color="#7e57c2", width=0.8, dash="dot"),
+                             fill="tonexty", fillcolor="rgba(126,87,194,0.08)"), row=1, col=1)
+
+    # Líneas horizontales de objetivos de precio (si están definidas)
+    if objetivo_compra and objetivo_compra > 0:
+        fig.add_hline(y=objetivo_compra, line=dict(color="#26a69a", width=1.2, dash="dash"),
+                      annotation_text=f"Obj. compra ${objetivo_compra:,.2f}",
+                      annotation_position="bottom right", row=1, col=1)
+    if objetivo_venta and objetivo_venta > 0:
+        fig.add_hline(y=objetivo_venta, line=dict(color="#ef5350", width=1.2, dash="dash"),
+                      annotation_text=f"Obj. venta ${objetivo_venta:,.2f}",
+                      annotation_position="top right", row=1, col=1)
+
+    # Fila 2: MACD
+    colores_hist = np.where(df["MACD_hist"] >= 0, "#26a69a", "#ef5350")
+    fig.add_trace(go.Bar(x=df.index, y=df["MACD_hist"], name="Histograma",
+                         marker_color=colores_hist), row=2, col=1)
+    fig.add_trace(go.Scatter(x=df.index, y=df["MACD"], name="MACD",
+                             line=dict(color="#42a5f5", width=1.2)), row=2, col=1)
+    fig.add_trace(go.Scatter(x=df.index, y=df["MACD_signal"], name="Señal",
+                             line=dict(color="#f6c744", width=1.2)), row=2, col=1)
+
+    # Fila 3: RSI con zonas 30/70
+    fig.add_trace(go.Scatter(x=df.index, y=df["RSI"], name="RSI",
+                             line=dict(color="#26c6da", width=1.4)), row=3, col=1)
+    fig.add_hline(y=70, line=dict(color="#ef5350", width=0.8, dash="dash"), row=3, col=1)
+    fig.add_hline(y=30, line=dict(color="#26a69a", width=0.8, dash="dash"), row=3, col=1)
+
+    fig.update_layout(
+        template="plotly_dark", height=760, margin=dict(l=10, r=10, t=50, b=10),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        xaxis_rangeslider_visible=False, hovermode="x unified",
+    )
+    fig.update_yaxes(range=[0, 100], row=3, col=1)
+    return fig
+
+
+# ---------------------------------------------------------------------------
+# 4. SIDEBAR: ENTRADA DE DATOS
+# ---------------------------------------------------------------------------
+st.sidebar.title("⚙️ Configuración")
+st.sidebar.markdown("Carga tu portafolio o escribe los tickers a analizar.")
+
+modo = st.sidebar.radio(
+    "Fuente de datos del portafolio:",
+    ["Subir archivo CSV", "Ingresar tickers manualmente"],
+)
+periodo = st.sidebar.select_slider(
+    "Histórico a descargar:", options=["1y", "2y", "3y", "5y"], value="2y",
+    help="Se necesitan ~200 sesiones para calcular la SMA 200.",
+)
+
+# Columnas estándar del portafolio (las de objetivo son opcionales en el CSV).
+COLS = ["Ticker", "Cantidad", "PrecioMedio", "ObjetivoCompra", "ObjetivoVenta"]
+
+
+def _mapear_columna(nombre: str) -> str | None:
+    c = nombre.strip().lower()
+    if "ticker" in c or "símbolo" in c or "simbolo" in c:
+        return "Ticker"
+    if "cantidad" in c or "acciones" in c or "shares" in c:
+        return "Cantidad"
+    if "objetivo" in c and ("compra" in c or "buy" in c):
+        return "ObjetivoCompra"
+    if "objetivo" in c and ("venta" in c or "sell" in c):
+        return "ObjetivoVenta"
+    if "precio" in c or "medio" in c or "compra" in c or "cost" in c:
+        return "PrecioMedio"
+    return None
+
+
+def leer_portafolio() -> pd.DataFrame:
+    """Devuelve el portafolio normalizado con las columnas de COLS."""
+    if modo == "Subir archivo CSV":
+        archivo = st.sidebar.file_uploader(
+            "CSV (Ticker, Cantidad, Precio Medio, [Objetivo Compra], [Objetivo Venta])",
+            type=["csv"],
+        )
+        if archivo is None:
+            st.sidebar.info("Sube un CSV o usa el modo manual para empezar.")
+            return pd.DataFrame(columns=COLS)
+
+        df = pd.read_csv(archivo)
+        df = df.rename(columns={c: _mapear_columna(c) for c in df.columns
+                                if _mapear_columna(c)})
+
+        if "Ticker" not in df.columns:
+            st.sidebar.error("El CSV debe tener al menos una columna de Ticker.")
+            return pd.DataFrame(columns=COLS)
+
+        # Rellenamos columnas opcionales que falten
+        for col in COLS:
+            if col not in df.columns:
+                df[col] = 0.0
+
+        df = df[COLS].copy()
+        df["Ticker"] = df["Ticker"].astype(str).str.strip().str.upper()
+        for col in ["Cantidad", "PrecioMedio", "ObjetivoCompra", "ObjetivoVenta"]:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+        return df.query("Ticker != '' and Ticker != 'NAN'")
+
+    # Modo manual
+    texto = st.sidebar.text_area(
+        "Tickers separados por comas:", value="ZM, MSFT, TSLA",
+        help="Ejemplo: AAPL, GOOG, AMZN",
+    )
+    tickers = [t.strip().upper() for t in texto.split(",") if t.strip()]
+    return pd.DataFrame({"Ticker": tickers, "Cantidad": 0.0, "PrecioMedio": 0.0,
+                         "ObjetivoCompra": 0.0, "ObjetivoVenta": 0.0})
+
+
+portafolio = leer_portafolio()
+
+# Estado de la sesión para no reenviar la misma alerta varias veces por recarga.
+if "notif_enviada_para" not in st.session_state:
+    st.session_state.notif_enviada_para = set()
+
+
+# ---------------------------------------------------------------------------
+# 5. CUERPO PRINCIPAL
+# ---------------------------------------------------------------------------
+st.title("📊 Dashboard de Análisis de Portafolio")
+st.caption(
+    "Análisis técnico automatizado con datos de Yahoo Finance · "
+    f"Actualizado: {datetime.now():%Y-%m-%d %H:%M}"
+)
+
+if portafolio.empty:
+    st.warning("👈 Configura tu portafolio en la barra lateral para comenzar.")
+    st.stop()
+
+
+# ---- 5a. Editor de objetivos de precio (alertas) --------------------------
+st.subheader("🎯 Objetivos de precio para alertas")
+st.caption(
+    "Define un precio objetivo de compra y/o venta por acción. Al recargar, "
+    "el dashboard te avisará (y opcionalmente por email) cuando el precio los cruce."
+)
+
+objetivos_editados = st.data_editor(
+    portafolio[["Ticker", "ObjetivoCompra", "ObjetivoVenta"]].reset_index(drop=True),
+    column_config={
+        "Ticker": st.column_config.TextColumn("Ticker", disabled=True),
+        "ObjetivoCompra": st.column_config.NumberColumn(
+            "🟢 Objetivo compra ($)", min_value=0.0, format="$%.2f",
+            help="Alerta cuando el precio caiga a este valor o menos."),
+        "ObjetivoVenta": st.column_config.NumberColumn(
+            "🔴 Objetivo venta ($)", min_value=0.0, format="$%.2f",
+            help="Alerta cuando el precio suba a este valor o más."),
+    },
+    hide_index=True, use_container_width=True, key="editor_objetivos",
+)
+
+# Volcamos los objetivos editados al portafolio (por Ticker)
+mapa_compra = dict(zip(objetivos_editados["Ticker"], objetivos_editados["ObjetivoCompra"]))
+mapa_venta = dict(zip(objetivos_editados["Ticker"], objetivos_editados["ObjetivoVenta"]))
+portafolio["ObjetivoCompra"] = portafolio["Ticker"].map(mapa_compra).fillna(0.0)
+portafolio["ObjetivoVenta"] = portafolio["Ticker"].map(mapa_venta).fillna(0.0)
+
+# Toggle de notificaciones (email y/o Telegram, según lo que esté configurado)
+enviar_notificacion = False
+canales = notifications.canales_disponibles()
+if canales:
+    etiquetas = {"email": "📧 email", "telegram": "✈️ Telegram"}
+    nombres = " y ".join(etiquetas[c] for c in canales)
+    enviar_notificacion = st.checkbox(
+        f"🔔 Enviarme las alertas por {nombres}", value=False,
+        help="Usa las credenciales configuradas en los secrets de la app.",
+    )
+else:
+    st.caption(
+        "ℹ️ Para recibir alertas por **email** o **Telegram**, configura las "
+        "credenciales en `.streamlit/secrets.toml` (local) o en los *Secrets* de "
+        "Streamlit Cloud. Para alertas aunque la app esté cerrada, usa "
+        "`alert_checker.py` con GitHub Actions."
+    )
+
+st.divider()
+
+
+# ---- 5b. Descarga de datos y análisis -------------------------------------
+resultados: list[dict] = []
+historicos: dict[str, pd.DataFrame] = {}
+alertas_disparadas: list[dict] = []
+
+barra = st.progress(0.0, text="Descargando datos de mercado…")
+for i, fila in enumerate(portafolio.itertuples(index=False), start=1):
+    ticker = fila.Ticker
+    df_hist = descargar_historico(ticker, periodo)
+    barra.progress(i / len(portafolio), text=f"Analizando {ticker}…")
+
+    if df_hist.empty or len(df_hist) < 30:
+        resultados.append({
+            "Ticker": ticker, "Veredicto": "SIN DATOS", "Precio Actual": np.nan,
+            "RSI": np.nan, "Cantidad": fila.Cantidad, "Precio Medio": fila.PrecioMedio,
+            "Valor Actual": np.nan, "P&L %": np.nan,
+            "Obj. Compra": fila.ObjetivoCompra, "Obj. Venta": fila.ObjetivoVenta,
+            "Justificación": "No se pudieron obtener datos suficientes de este ticker.",
+        })
+        continue
+
+    df_ind = analysis.enriquecer_con_indicadores(df_hist)
+    historicos[ticker] = df_ind
+    an = analysis.analizar_accion(df_ind)
+
+    precio_actual = an["precio"]
+    valor_actual = precio_actual * fila.Cantidad
+    pnl_pct = ((precio_actual - fila.PrecioMedio) / fila.PrecioMedio * 100
+               if fila.PrecioMedio > 0 and fila.Cantidad > 0 else np.nan)
+
+    # Evaluar alertas de precio para este ticker
+    alertas_disparadas.extend(analysis.evaluar_alerta(
+        ticker, precio_actual, fila.ObjetivoCompra, fila.ObjetivoVenta))
+
+    resultados.append({
+        "Ticker": ticker, "Veredicto": an["veredicto"], "Precio Actual": precio_actual,
+        "RSI": an["rsi"], "Cantidad": fila.Cantidad, "Precio Medio": fila.PrecioMedio,
+        "Valor Actual": valor_actual, "P&L %": pnl_pct,
+        "Obj. Compra": fila.ObjetivoCompra, "Obj. Venta": fila.ObjetivoVenta,
+        "Justificación": an["justificacion"],
+    })
+
+barra.empty()
+tabla = pd.DataFrame(resultados)
+
+
+# ---- 5c. Panel de alertas activas -----------------------------------------
+if alertas_disparadas:
+    st.subheader("🔔 Alertas de precio activas")
+    for a in alertas_disparadas:
+        (st.success if a["tipo"] == "COMPRA" else st.error)(a["mensaje"])
+        st.toast(a["mensaje"], icon="🔔")
+
+    # Envío de notificaciones (una sola vez por combinación de alertas en la sesión)
+    if enviar_notificacion:
+        firma = frozenset((a["ticker"], a["tipo"]) for a in alertas_disparadas)
+        if firma not in st.session_state.notif_enviada_para:
+            asunto = f"🔔 {len(alertas_disparadas)} alerta(s) de precio en tu portafolio"
+            cuerpo = notifications.formatear_alertas(alertas_disparadas)
+            resultados = notifications.notificar(asunto, cuerpo)
+            for canal, ok, msg in resultados:
+                (st.info if ok else st.warning)(f"{canal}: {msg}")
+            # Marcamos como enviada si algún canal tuvo éxito
+            if any(ok for _, ok, _ in resultados):
+                st.session_state.notif_enviada_para.add(firma)
+    st.divider()
+
+
+# ---- 5d. Tarjetas resumen -------------------------------------------------
+tiene_posiciones = (portafolio["Cantidad"] > 0).any()
+valor_total = tabla["Valor Actual"].sum(skipna=True)
+coste_total = (portafolio["Cantidad"] * portafolio["PrecioMedio"]).sum()
+rend_abs = valor_total - coste_total
+rend_pct = (rend_abs / coste_total * 100) if coste_total > 0 else np.nan
+
+c1, c2, c3, c4 = st.columns(4)
+if tiene_posiciones:
+    c1.metric("💰 Valor total del portafolio", f"${valor_total:,.2f}")
+    c2.metric("🧾 Coste total (invertido)", f"${coste_total:,.2f}")
+    c3.metric("📈 Rendimiento global", f"${rend_abs:,.2f}",
+              f"{rend_pct:+.2f}%" if pd.notna(rend_pct) else None)
+else:
+    c1.metric("🔎 Tickers analizados", f"{len(tabla)}")
+    c2.metric("💰 Valor total del portafolio", "—", help="Sube un CSV con posiciones.")
+    c3.metric("📈 Rendimiento global", "—", help="Sin cantidades ni precios de compra.")
+
+n_compra = (tabla["Veredicto"] == "COMPRAR").sum()
+n_venta = (tabla["Veredicto"] == "VENDER").sum()
+c4.metric("🚦 Señales técnicas", f"{n_compra} compra / {n_venta} venta")
+
+st.divider()
+
+
+# ---- 5e. Tabla de recomendaciones -----------------------------------------
+st.subheader("🚦 Recomendaciones por acción")
+
+
+def estilo_veredicto(val: str) -> str:
+    return f"background-color: {COLOR_VEREDICTO.get(val, '#78909c')}; color: #0e1117; font-weight: 700;"
+
+
+cols_mostrar = ["Ticker", "Veredicto", "Precio Actual", "RSI", "Cantidad",
+                "Precio Medio", "Valor Actual", "P&L %", "Obj. Compra",
+                "Obj. Venta", "Justificación"]
+
+tabla_estilizada = (
+    tabla[cols_mostrar].style
+    .map(estilo_veredicto, subset=["Veredicto"])
+    .format({
+        "Precio Actual": "${:,.2f}", "RSI": "{:.0f}", "Cantidad": "{:,.0f}",
+        "Precio Medio": "${:,.2f}", "Valor Actual": "${:,.2f}", "P&L %": "{:+.2f}%",
+        "Obj. Compra": "${:,.2f}", "Obj. Venta": "${:,.2f}",
+    }, na_rep="—")
+)
+st.dataframe(tabla_estilizada, use_container_width=True, hide_index=True)
+st.caption(
+    "Veredicto por sistema de puntos sobre 4 criterios (RSI, cruce SMA50/200, "
+    "MACD y Bollinger): ≥ +2 → COMPRAR · ≤ −2 → VENDER · resto → MANTENER."
+)
+st.divider()
+
+
+# ---- 5f. Gráficos al seleccionar un ticker --------------------------------
+st.subheader("📉 Análisis técnico detallado")
+tickers_validos = list(historicos.keys())
+if not tickers_validos:
+    st.info("No hay tickers con datos suficientes para graficar.")
+else:
+    ticker_sel = st.selectbox("Selecciona un ticker:", tickers_validos)
+    info = obtener_info_fundamental(ticker_sel)
+    fila_sel = tabla.loc[tabla["Ticker"] == ticker_sel].iloc[0]
+
+    st.markdown(f"### {info['nombre']}  ·  *{info['sector']}*")
+
+    d1, d2, d3 = st.columns([1, 1, 2])
+    color = COLOR_VEREDICTO.get(fila_sel["Veredicto"], "#78909c")
+    d1.markdown(
+        f"<div style='background:{color};padding:14px;border-radius:12px;"
+        f"text-align:center;color:#0e1117;font-weight:800;font-size:1.3rem;'>"
+        f"{fila_sel['Veredicto']}</div>", unsafe_allow_html=True)
+    d2.metric("RSI (14)", f"{fila_sel['RSI']:.0f}" if pd.notna(fila_sel['RSI']) else "—")
+    d3.info(f"📝 {fila_sel['Justificación']}")
+
+    fig = construir_grafico(
+        historicos[ticker_sel], ticker_sel,
+        objetivo_compra=fila_sel["Obj. Compra"], objetivo_venta=fila_sel["Obj. Venta"])
+    st.plotly_chart(fig, use_container_width=True)
+
+
+# ---------------------------------------------------------------------------
+# 6. DESCARGA DEL INFORME Y AVISO LEGAL
+# ---------------------------------------------------------------------------
+st.divider()
+
+# Descargar la tabla de recomendaciones
+buf_rec = io.StringIO()
+tabla[cols_mostrar].to_csv(buf_rec, index=False)
+
+# Descargar un CSV de portafolio con los objetivos (listo para reutilizar/vigilante)
+buf_port = io.StringIO()
+portafolio.rename(columns={
+    "Cantidad": "Cantidad de Acciones", "PrecioMedio": "Precio Medio de Compra",
+    "ObjetivoCompra": "Objetivo Compra", "ObjetivoVenta": "Objetivo Venta",
+}).to_csv(buf_port, index=False)
+
+dcol1, dcol2 = st.columns(2)
+dcol1.download_button(
+    "⬇️ Descargar recomendaciones (CSV)", data=buf_rec.getvalue(),
+    file_name=f"recomendaciones_{datetime.now():%Y%m%d}.csv", mime="text/csv")
+dcol2.download_button(
+    "⬇️ Descargar portafolio con objetivos (CSV)", data=buf_port.getvalue(),
+    file_name="portfolio_con_objetivos.csv", mime="text/csv",
+    help="Úsalo con alert_checker.py para recibir alertas aunque la app esté cerrada.")
+
+st.caption(
+    "⚠️ **Aviso:** Herramienta educativa de análisis técnico. No constituye "
+    "asesoramiento financiero ni recomendación de inversión. Haz tu propia "
+    "investigación antes de operar."
+)

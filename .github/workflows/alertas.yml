@@ -1,0 +1,38 @@
+# Vigilante de precios: revisa los objetivos y envía email si se cumplen.
+# Corre solo (sin la app de Streamlit abierta) gracias a GitHub Actions.
+name: Alertas de precio
+
+on:
+  schedule:
+    # Cada hora en punto, de lunes a viernes (UTC). Ajusta a tu gusto.
+    # Nota: GitHub puede retrasar los crons unos minutos en horas punta.
+    - cron: "0 13-21 * * 1-5"
+  workflow_dispatch: {}   # permite lanzarlo manualmente desde la pestaña Actions
+
+jobs:
+  revisar-precios:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Ejecutar el vigilante de alertas
+        env:
+          # Canal email (opcional)
+          EMAIL_SMTP_HOST: ${{ secrets.EMAIL_SMTP_HOST }}
+          EMAIL_SMTP_PORT: ${{ secrets.EMAIL_SMTP_PORT }}
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          # Canal Telegram (opcional)
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python alert_checker.py portfolio_ejemplo.csv

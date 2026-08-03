@@ -1,0 +1,12 @@
+# Tema oscuro por defecto para el dashboard.
+# Streamlit lo aplica automáticamente en local y en la nube.
+[theme]
+base = "dark"
+primaryColor = "#26a69a"
+backgroundColor = "#0e1117"
+secondaryBackgroundColor = "#1c1f26"
+textColor = "#fafafa"
+font = "sans serif"
+
+[server]
+headless = true
