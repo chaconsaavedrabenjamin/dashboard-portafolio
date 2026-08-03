@@ -25,13 +25,13 @@ Nota de seguridad: nunca subas estas credenciales al repositorio.
 
 from __future__ import annotations
 
-import json
 import os
 import smtplib
 import ssl
-import urllib.parse
-import urllib.request
 from email.message import EmailMessage
+
+import certifi
+import requests
 
 
 # ---------------------------------------------------------------------------
@@ -86,7 +86,9 @@ def enviar_email(asunto: str, cuerpo: str) -> tuple[bool, str]:
     mensaje.set_content(cuerpo)
 
     try:
-        contexto = ssl.create_default_context()
+        # Usamos el paquete certifi para el contexto SSL: evita el error
+        # "CERTIFICATE_VERIFY_FAILED" del Python de python.org en macOS.
+        contexto = ssl.create_default_context(cafile=certifi.where())
         with smtplib.SMTP(c["host"], int(c["port"]), timeout=20) as servidor:
             servidor.starttls(context=contexto)
             servidor.login(c["user"], c["password"])
@@ -115,16 +117,13 @@ def enviar_telegram(texto: str) -> tuple[bool, str]:
         return False, "Configuración de Telegram incompleta."
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    datos = urllib.parse.urlencode({
-        "chat_id": chat_id,
-        "text": texto,
-        "disable_web_page_preview": "true",
-    }).encode("utf-8")
-
     try:
-        peticion = urllib.request.Request(url, data=datos, method="POST")
-        with urllib.request.urlopen(peticion, timeout=20) as resp:
-            respuesta = json.loads(resp.read().decode("utf-8"))
+        resp = requests.post(url, data={
+            "chat_id": chat_id,
+            "text": texto,
+            "disable_web_page_preview": "true",
+        }, timeout=20)
+        respuesta = resp.json()
         if respuesta.get("ok"):
             return True, "Mensaje de Telegram enviado."
         return False, f"Telegram rechazó el envío: {respuesta.get('description', 'desconocido')}"

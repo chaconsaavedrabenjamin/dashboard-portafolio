@@ -5,3 +5,7 @@ yfinance==0.2.51
 pandas==2.2.3
 numpy==2.1.3
 plotly==5.24.1
+# Peticiones HTTP a las fuentes de datos alternativas (Stooq, Twelve Data) y a
+# Telegram; certifi provee los certificados CA (evita errores SSL en macOS).
+requests>=2.31.0
+certifi>=2023.7.22

@@ -12,7 +12,11 @@ corre en GitHub Actions sin interfaz gráfica).
 
 from __future__ import annotations
 
+import io
+import os
+
 import pandas as pd
+import requests
 import yfinance as yf
 
 
@@ -63,28 +67,158 @@ def enriquecer_con_indicadores(df: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# 2. DESCARGA DE DATOS
+# 2. DESCARGA DE DATOS (con respaldo automático entre varias fuentes)
 # ---------------------------------------------------------------------------
-def descargar_historico(ticker: str, periodo: str = "2y") -> pd.DataFrame:
-    """
-    Descarga el histórico diario de un ticker (~2 años para poder calcular SMA200).
-    Devuelve un DataFrame vacío si falla o no hay datos.
-    """
+# Nombres legibles de cada fuente disponible.
+FUENTES = {
+    "yahoo": "Yahoo Finance",
+    "stooq": "Stooq",
+    "twelvedata": "Twelve Data",
+}
+
+# Orden de intento cuando la fuente es "auto".
+_ORDEN_AUTO = ["yahoo", "stooq", "twelvedata"]
+
+_PERIODO_DIAS = {"5d": 10, "1mo": 40, "1y": 365, "2y": 730, "3y": 1095, "5y": 1825}
+
+
+def _secret(clave: str, defecto: str | None = None) -> str | None:
+    """Lee una clave de st.secrets (si hay Streamlit) o de variables de entorno."""
     try:
-        data = yf.download(
-            ticker, period=periodo, interval="1d",
-            auto_adjust=True, progress=False,
+        import streamlit as st  # import diferido: analysis no depende de Streamlit
+
+        if hasattr(st, "secrets") and clave in st.secrets:
+            valor = st.secrets.get(clave)
+            if valor not in (None, ""):
+                return str(valor)
+    except Exception:
+        pass
+    return os.environ.get(clave, defecto)
+
+
+def _periodo_a_dias(periodo: str) -> int:
+    return _PERIODO_DIAS.get(periodo, 730)
+
+
+# --- Fuente 1: Yahoo Finance (yfinance) ------------------------------------
+def _descargar_yahoo(ticker: str, periodo: str) -> pd.DataFrame:
+    try:
+        data = yf.download(ticker, period=periodo, interval="1d",
+                           auto_adjust=True, progress=False)
+    except Exception:
+        return pd.DataFrame()
+    if data is None or data.empty:
+        return pd.DataFrame()
+    if isinstance(data.columns, pd.MultiIndex):
+        data.columns = data.columns.get_level_values(0)
+    return data[["Open", "High", "Low", "Close", "Volume"]].dropna(how="all")
+
+
+# --- Fuente 2: Stooq (CSV, sin API key) ------------------------------------
+def _descargar_stooq(ticker: str, desde: pd.Timestamp) -> pd.DataFrame:
+    """Descarga el CSV diario de Stooq. Para acciones de EE.UU. se usa el sufijo .us."""
+    simbolo = ticker.lower()
+    if "." not in simbolo:
+        simbolo += ".us"
+    try:
+        resp = requests.get(
+            "https://stooq.com/q/d/l/", params={"s": simbolo, "i": "d"},
+            headers={"User-Agent": "Mozilla/5.0"}, timeout=20,
         )
+        texto = resp.text
     except Exception:
         return pd.DataFrame()
 
-    if data is None or data.empty:
+    # Si Stooq devuelve HTML (reto anti-bot) en vez de CSV, descartamos.
+    if not texto.lstrip().startswith("Date"):
         return pd.DataFrame()
 
-    if isinstance(data.columns, pd.MultiIndex):
-        data.columns = data.columns.get_level_values(0)
+    try:
+        df = pd.read_csv(io.StringIO(texto))
+        df["Date"] = pd.to_datetime(df["Date"])
+        df = df.set_index("Date").sort_index()
+    except Exception:
+        return pd.DataFrame()
 
-    return data[["Open", "High", "Low", "Close", "Volume"]].dropna(how="all")
+    df = df[df.index >= desde]
+    cols = [c for c in ["Open", "High", "Low", "Close", "Volume"] if c in df.columns]
+    return df[cols].dropna(how="all")
+
+
+# --- Fuente 3: Twelve Data (JSON, API key gratuita) ------------------------
+def _descargar_twelvedata(ticker: str, dias: int) -> pd.DataFrame:
+    """Descarga vía Twelve Data. Requiere TWELVEDATA_API_KEY en secrets/entorno."""
+    key = _secret("TWELVEDATA_API_KEY")
+    if not key:
+        return pd.DataFrame()
+
+    outputsize = min(5000, max(dias, 30))
+    try:
+        resp = requests.get(
+            "https://api.twelvedata.com/time_series",
+            params={"symbol": ticker, "interval": "1day",
+                    "outputsize": outputsize, "apikey": key},
+            timeout=20,
+        )
+        data = resp.json()
+    except Exception:
+        return pd.DataFrame()
+
+    if not isinstance(data, dict) or data.get("status") == "error" or "values" not in data:
+        return pd.DataFrame()
+
+    try:
+        df = pd.DataFrame(data["values"])
+        df["datetime"] = pd.to_datetime(df["datetime"])
+        df = df.set_index("datetime").sort_index()
+        df = df.rename(columns={"open": "Open", "high": "High", "low": "Low",
+                                "close": "Close", "volume": "Volume"})
+        for c in ["Open", "High", "Low", "Close", "Volume"]:
+            if c in df.columns:
+                df[c] = pd.to_numeric(df[c], errors="coerce")
+    except Exception:
+        return pd.DataFrame()
+
+    cols = [c for c in ["Open", "High", "Low", "Close", "Volume"] if c in df.columns]
+    return df[cols].dropna(how="all")
+
+
+def descargar_con_fuente(
+    ticker: str, periodo: str = "2y", fuente: str = "auto"
+) -> tuple[pd.DataFrame, str]:
+    """
+    Descarga el histórico probando fuentes hasta obtener datos.
+
+    `fuente`: "auto" (prueba Yahoo -> Stooq -> Twelve Data) o una concreta
+    ("yahoo", "stooq", "twelvedata").
+
+    Devuelve (DataFrame, nombre_de_la_fuente_usada). Si ninguna responde,
+    devuelve (DataFrame vacío, "ninguna").
+    """
+    dias = _periodo_a_dias(periodo)
+    desde = pd.Timestamp.today().normalize() - pd.Timedelta(days=dias)
+    orden = _ORDEN_AUTO if fuente == "auto" else [fuente]
+
+    for f in orden:
+        if f == "yahoo":
+            df = _descargar_yahoo(ticker, periodo)
+        elif f == "stooq":
+            df = _descargar_stooq(ticker, desde)
+        elif f == "twelvedata":
+            df = _descargar_twelvedata(ticker, dias)
+        else:
+            df = pd.DataFrame()
+        if not df.empty:
+            return df, FUENTES.get(f, f)
+
+    return pd.DataFrame(), "ninguna"
+
+
+def descargar_historico(ticker: str, periodo: str = "2y",
+                        fuente: str = "auto") -> pd.DataFrame:
+    """Envoltorio compatible: devuelve solo el DataFrame (sin la fuente)."""
+    df, _ = descargar_con_fuente(ticker, periodo, fuente)
+    return df
 
 
 def obtener_info_fundamental(ticker: str) -> dict:

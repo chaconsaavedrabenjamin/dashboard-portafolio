@@ -70,8 +70,8 @@ auth.barra_usuario()
 # 2. DESCARGA CACHEADA (envuelve las funciones puras de analysis.py)
 # ---------------------------------------------------------------------------
 @st.cache_data(ttl=60 * 60, show_spinner=False)
-def descargar_historico(ticker: str, periodo: str = "2y") -> pd.DataFrame:
-    return analysis.descargar_historico(ticker, periodo)
+def descargar_historico(ticker: str, periodo: str, fuente: str) -> tuple[pd.DataFrame, str]:
+    return analysis.descargar_con_fuente(ticker, periodo, fuente)
 
 
 @st.cache_data(ttl=60 * 60, show_spinner=False)
@@ -155,6 +155,24 @@ periodo = st.sidebar.select_slider(
     "Histórico a descargar:", options=["1y", "2y", "3y", "5y"], value="2y",
     help="Se necesitan ~200 sesiones para calcular la SMA 200.",
 )
+
+# Selector de fuente de datos con respaldo automático.
+_ETIQUETAS_FUENTE = {
+    "auto": "Automática (Yahoo → Stooq → Twelve Data)",
+    "yahoo": "Solo Yahoo Finance",
+    "stooq": "Solo Stooq (sin API key)",
+    "twelvedata": "Solo Twelve Data (requiere API key)",
+}
+fuente_datos = st.sidebar.selectbox(
+    "Fuente de datos:", options=list(_ETIQUETAS_FUENTE.keys()),
+    format_func=lambda k: _ETIQUETAS_FUENTE[k], index=0,
+    help="En 'Automática' se prueba una fuente tras otra hasta obtener datos.",
+)
+if fuente_datos in ("auto", "twelvedata") and not analysis._secret("TWELVEDATA_API_KEY"):
+    st.sidebar.caption(
+        "💡 Para habilitar Twelve Data como respaldo, añade `TWELVEDATA_API_KEY` "
+        "en los *secrets* (API key gratuita en twelvedata.com)."
+    )
 
 # Columnas estándar del portafolio (las de objetivo son opcionales en el CSV).
 COLS = ["Ticker", "Cantidad", "PrecioMedio", "ObjetivoCompra", "ObjetivoVenta"]
@@ -288,11 +306,14 @@ st.divider()
 resultados: list[dict] = []
 historicos: dict[str, pd.DataFrame] = {}
 alertas_disparadas: list[dict] = []
+fuentes_usadas: set[str] = set()
 
 barra = st.progress(0.0, text="Descargando datos de mercado…")
 for i, fila in enumerate(portafolio.itertuples(index=False), start=1):
     ticker = fila.Ticker
-    df_hist = descargar_historico(ticker, periodo)
+    df_hist, fuente_usada = descargar_historico(ticker, periodo, fuente_datos)
+    if not df_hist.empty:
+        fuentes_usadas.add(fuente_usada)
     barra.progress(i / len(portafolio), text=f"Analizando {ticker}…")
 
     if df_hist.empty or len(df_hist) < 30:
@@ -328,6 +349,16 @@ for i, fila in enumerate(portafolio.itertuples(index=False), start=1):
 
 barra.empty()
 tabla = pd.DataFrame(resultados)
+
+# Indicamos de qué fuente(s) salieron los datos (útil cuando Yahoo falla).
+if fuentes_usadas:
+    st.caption(f"📡 Datos obtenidos de: **{', '.join(sorted(fuentes_usadas))}**")
+elif len(tabla):
+    st.warning(
+        "⚠️ Ninguna fuente devolvió datos. Puede ser un límite temporal de las "
+        "APIs; espera un momento y recarga, o añade una `TWELVEDATA_API_KEY` en "
+        "los *secrets* para habilitar un respaldo fiable."
+    )
 
 
 # ---- 5c. Panel de alertas activas -----------------------------------------
