@@ -148,8 +148,10 @@ st.sidebar.title("⚙️ Configuración")
 st.sidebar.markdown("Carga tu portafolio o escribe los tickers a analizar.")
 
 modo = st.sidebar.radio(
-    "Fuente de datos del portafolio:",
-    ["Subir archivo CSV", "Ingresar tickers manualmente"],
+    "¿Cómo quieres cargar tu cartera?",
+    ["Mi cartera (ingreso manual)", "Subir archivo CSV", "Solo tickers (sin posición)"],
+    help="'Mi cartera' te deja escribir tus acciones, cantidad y precio de compra "
+         "para ver ganancia/pérdida y recomendación de venta, todo dentro de la app.",
 )
 periodo = st.sidebar.select_slider(
     "Histórico a descargar:", options=["1y", "2y", "3y", "5y"], value="2y",
@@ -193,37 +195,40 @@ def _mapear_columna(nombre: str) -> str | None:
     return None
 
 
-def leer_portafolio() -> pd.DataFrame:
-    """Devuelve el portafolio normalizado con las columnas de COLS."""
-    if modo == "Subir archivo CSV":
-        archivo = st.sidebar.file_uploader(
-            "CSV (Ticker, Cantidad, Precio Medio, [Objetivo Compra], [Objetivo Venta])",
-            type=["csv"],
-        )
-        if archivo is None:
-            st.sidebar.info("Sube un CSV o usa el modo manual para empezar.")
-            return pd.DataFrame(columns=COLS)
+def _normalizar(df: pd.DataFrame) -> pd.DataFrame:
+    """Deja el DataFrame con las columnas de COLS, tipos correctos y sin filas vacías."""
+    for col in COLS:
+        if col not in df.columns:
+            df[col] = 0.0
+    df = df[COLS].copy()
+    df["Ticker"] = df["Ticker"].astype(str).str.strip().str.upper()
+    for col in ["Cantidad", "PrecioMedio", "ObjetivoCompra", "ObjetivoVenta"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+    df = df[~df["Ticker"].isin(["", "NAN", "NONE"])]
+    return df.reset_index(drop=True)
 
-        df = pd.read_csv(archivo)
-        df = df.rename(columns={c: _mapear_columna(c) for c in df.columns
-                                if _mapear_columna(c)})
 
-        if "Ticker" not in df.columns:
-            st.sidebar.error("El CSV debe tener al menos una columna de Ticker.")
-            return pd.DataFrame(columns=COLS)
+def _leer_csv() -> pd.DataFrame:
+    """Lee el portafolio desde un CSV subido en la barra lateral."""
+    archivo = st.sidebar.file_uploader(
+        "CSV (Ticker, Cantidad, Precio Medio, [Objetivo Compra], [Objetivo Venta])",
+        type=["csv"],
+    )
+    if archivo is None:
+        st.sidebar.info("Sube un CSV para continuar.")
+        return pd.DataFrame(columns=COLS)
 
-        # Rellenamos columnas opcionales que falten
-        for col in COLS:
-            if col not in df.columns:
-                df[col] = 0.0
+    df = pd.read_csv(archivo)
+    df = df.rename(columns={c: _mapear_columna(c) for c in df.columns
+                            if _mapear_columna(c)})
+    if "Ticker" not in df.columns:
+        st.sidebar.error("El CSV debe tener al menos una columna de Ticker.")
+        return pd.DataFrame(columns=COLS)
+    return _normalizar(df)
 
-        df = df[COLS].copy()
-        df["Ticker"] = df["Ticker"].astype(str).str.strip().str.upper()
-        for col in ["Cantidad", "PrecioMedio", "ObjetivoCompra", "ObjetivoVenta"]:
-            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
-        return df.query("Ticker != '' and Ticker != 'NAN'")
 
-    # Modo manual
+def _leer_tickers() -> pd.DataFrame:
+    """Lee solo una lista de tickers (sin posición) desde la barra lateral."""
     texto = st.sidebar.text_area(
         "Tickers separados por comas:", value="ZM, MSFT, TSLA",
         help="Ejemplo: AAPL, GOOG, AMZN",
@@ -233,7 +238,45 @@ def leer_portafolio() -> pd.DataFrame:
                          "ObjetivoCompra": 0.0, "ObjetivoVenta": 0.0})
 
 
-portafolio = leer_portafolio()
+def _editor_mi_cartera() -> pd.DataFrame:
+    """Tabla editable en el cuerpo principal para ingresar la cartera a mano."""
+    st.subheader("💼 Mi cartera")
+    st.caption(
+        "Escribe cada acción que compraste: su **ticker**, **cuántas** tienes y a "
+        "**qué precio** las compraste. Los objetivos de venta/compra son opcionales. "
+        "Para añadir filas usa el icono ➕ de la tabla; para borrar, marca la fila y pulsa 🗑️."
+    )
+    base = pd.DataFrame([
+        {"Ticker": "AAPL", "Cantidad": 10.0, "PrecioMedio": 180.0,
+         "ObjetivoCompra": 0.0, "ObjetivoVenta": 0.0},
+    ])
+    editado = st.data_editor(
+        base, num_rows="dynamic", hide_index=True, use_container_width=True,
+        key="editor_mi_cartera",
+        column_config={
+            "Ticker": st.column_config.TextColumn("Ticker", help="Ej: AAPL, MSFT, TSLA"),
+            "Cantidad": st.column_config.NumberColumn(
+                "Nº de acciones", min_value=0.0, format="%.4f"),
+            "PrecioMedio": st.column_config.NumberColumn(
+                "Precio de compra ($)", min_value=0.0, format="$%.2f",
+                help="Precio medio al que compraste cada acción."),
+            "ObjetivoCompra": st.column_config.NumberColumn(
+                "🟢 Obj. compra ($)", min_value=0.0, format="$%.2f"),
+            "ObjetivoVenta": st.column_config.NumberColumn(
+                "🔴 Obj. venta ($)", min_value=0.0, format="$%.2f"),
+        },
+    )
+    return _normalizar(editado.copy())
+
+
+def obtener_cartera() -> pd.DataFrame:
+    """Devuelve el portafolio según el modo elegido en la barra lateral."""
+    if modo == "Subir archivo CSV":
+        return _leer_csv()
+    if modo == "Solo tickers (sin posición)":
+        return _leer_tickers()
+    return _editor_mi_cartera()  # "Mi cartera (ingreso manual)"
+
 
 # Estado de la sesión para no reenviar la misma alerta varias veces por recarga.
 if "notif_enviada_para" not in st.session_state:
@@ -245,41 +288,48 @@ if "notif_enviada_para" not in st.session_state:
 # ---------------------------------------------------------------------------
 st.title("📊 Dashboard de Análisis de Portafolio")
 st.caption(
-    "Análisis técnico automatizado con datos de Yahoo Finance · "
+    "Análisis técnico automatizado con datos de mercado en vivo · "
     f"Actualizado: {datetime.now():%Y-%m-%d %H:%M}"
 )
 
+# Cargamos la cartera (tabla editable, CSV o lista de tickers según el modo).
+portafolio = obtener_cartera()
+
 if portafolio.empty:
-    st.warning("👈 Configura tu portafolio en la barra lateral para comenzar.")
+    st.warning("👆 Añade al menos una acción para comenzar (tabla de arriba, "
+               "o la barra lateral según el modo elegido).")
     st.stop()
 
 
-# ---- 5a. Editor de objetivos de precio (alertas) --------------------------
-st.subheader("🎯 Objetivos de precio para alertas")
-st.caption(
-    "Define un precio objetivo de compra y/o venta por acción. Al recargar, "
-    "el dashboard te avisará (y opcionalmente por email) cuando el precio los cruce."
-)
+# ---- 5a. Editor de objetivos de precio (solo si no se usó "Mi cartera") ----
+# En el modo "Mi cartera" los objetivos ya se ingresan en la propia tabla, así
+# que aquí solo mostramos este editor para los modos CSV y lista de tickers.
+if modo != "Mi cartera (ingreso manual)":
+    st.subheader("🎯 Objetivos de precio para alertas")
+    st.caption(
+        "Define un precio objetivo de compra y/o venta por acción. Al recargar, "
+        "el dashboard te avisará (y opcionalmente por email) cuando el precio los cruce."
+    )
 
-objetivos_editados = st.data_editor(
-    portafolio[["Ticker", "ObjetivoCompra", "ObjetivoVenta"]].reset_index(drop=True),
-    column_config={
-        "Ticker": st.column_config.TextColumn("Ticker", disabled=True),
-        "ObjetivoCompra": st.column_config.NumberColumn(
-            "🟢 Objetivo compra ($)", min_value=0.0, format="$%.2f",
-            help="Alerta cuando el precio caiga a este valor o menos."),
-        "ObjetivoVenta": st.column_config.NumberColumn(
-            "🔴 Objetivo venta ($)", min_value=0.0, format="$%.2f",
-            help="Alerta cuando el precio suba a este valor o más."),
-    },
-    hide_index=True, use_container_width=True, key="editor_objetivos",
-)
+    objetivos_editados = st.data_editor(
+        portafolio[["Ticker", "ObjetivoCompra", "ObjetivoVenta"]].reset_index(drop=True),
+        column_config={
+            "Ticker": st.column_config.TextColumn("Ticker", disabled=True),
+            "ObjetivoCompra": st.column_config.NumberColumn(
+                "🟢 Objetivo compra ($)", min_value=0.0, format="$%.2f",
+                help="Alerta cuando el precio caiga a este valor o menos."),
+            "ObjetivoVenta": st.column_config.NumberColumn(
+                "🔴 Objetivo venta ($)", min_value=0.0, format="$%.2f",
+                help="Alerta cuando el precio suba a este valor o más."),
+        },
+        hide_index=True, use_container_width=True, key="editor_objetivos",
+    )
 
-# Volcamos los objetivos editados al portafolio (por Ticker)
-mapa_compra = dict(zip(objetivos_editados["Ticker"], objetivos_editados["ObjetivoCompra"]))
-mapa_venta = dict(zip(objetivos_editados["Ticker"], objetivos_editados["ObjetivoVenta"]))
-portafolio["ObjetivoCompra"] = portafolio["Ticker"].map(mapa_compra).fillna(0.0)
-portafolio["ObjetivoVenta"] = portafolio["Ticker"].map(mapa_venta).fillna(0.0)
+    # Volcamos los objetivos editados al portafolio (por Ticker)
+    mapa_compra = dict(zip(objetivos_editados["Ticker"], objetivos_editados["ObjetivoCompra"]))
+    mapa_venta = dict(zip(objetivos_editados["Ticker"], objetivos_editados["ObjetivoVenta"]))
+    portafolio["ObjetivoCompra"] = portafolio["Ticker"].map(mapa_compra).fillna(0.0)
+    portafolio["ObjetivoVenta"] = portafolio["Ticker"].map(mapa_venta).fillna(0.0)
 
 # Toggle de notificaciones (email y/o Telegram, según lo que esté configurado)
 enviar_notificacion = False
@@ -320,7 +370,7 @@ for i, fila in enumerate(portafolio.itertuples(index=False), start=1):
         resultados.append({
             "Ticker": ticker, "Veredicto": "SIN DATOS", "Precio Actual": np.nan,
             "RSI": np.nan, "Cantidad": fila.Cantidad, "Precio Medio": fila.PrecioMedio,
-            "Valor Actual": np.nan, "P&L %": np.nan,
+            "Valor Actual": np.nan, "G/P $": np.nan, "P&L %": np.nan,
             "Obj. Compra": fila.ObjetivoCompra, "Obj. Venta": fila.ObjetivoVenta,
             "Justificación": "No se pudieron obtener datos suficientes de este ticker.",
         })
@@ -331,9 +381,11 @@ for i, fila in enumerate(portafolio.itertuples(index=False), start=1):
     an = analysis.analizar_accion(df_ind)
 
     precio_actual = an["precio"]
+    tiene_pos = fila.PrecioMedio > 0 and fila.Cantidad > 0
     valor_actual = precio_actual * fila.Cantidad
+    pnl_abs = (precio_actual - fila.PrecioMedio) * fila.Cantidad if tiene_pos else np.nan
     pnl_pct = ((precio_actual - fila.PrecioMedio) / fila.PrecioMedio * 100
-               if fila.PrecioMedio > 0 and fila.Cantidad > 0 else np.nan)
+               if tiene_pos else np.nan)
 
     # Evaluar alertas de precio para este ticker
     alertas_disparadas.extend(analysis.evaluar_alerta(
@@ -342,7 +394,7 @@ for i, fila in enumerate(portafolio.itertuples(index=False), start=1):
     resultados.append({
         "Ticker": ticker, "Veredicto": an["veredicto"], "Precio Actual": precio_actual,
         "RSI": an["rsi"], "Cantidad": fila.Cantidad, "Precio Medio": fila.PrecioMedio,
-        "Valor Actual": valor_actual, "P&L %": pnl_pct,
+        "Valor Actual": valor_actual, "G/P $": pnl_abs, "P&L %": pnl_pct,
         "Obj. Compra": fila.ObjetivoCompra, "Obj. Venta": fila.ObjetivoVenta,
         "Justificación": an["justificacion"],
     })
@@ -417,15 +469,25 @@ def estilo_veredicto(val: str) -> str:
 
 
 cols_mostrar = ["Ticker", "Veredicto", "Precio Actual", "RSI", "Cantidad",
-                "Precio Medio", "Valor Actual", "P&L %", "Obj. Compra",
+                "Precio Medio", "Valor Actual", "G/P $", "P&L %", "Obj. Compra",
                 "Obj. Venta", "Justificación"]
+
+
+def estilo_gp(val: float) -> str:
+    """Verde si hay ganancia, rojo si hay pérdida."""
+    if pd.isna(val):
+        return ""
+    return f"color: {'#26a69a' if val >= 0 else '#ef5350'}; font-weight: 700;"
+
 
 tabla_estilizada = (
     tabla[cols_mostrar].style
     .map(estilo_veredicto, subset=["Veredicto"])
+    .map(estilo_gp, subset=["G/P $", "P&L %"])
     .format({
         "Precio Actual": "${:,.2f}", "RSI": "{:.0f}", "Cantidad": "{:,.0f}",
-        "Precio Medio": "${:,.2f}", "Valor Actual": "${:,.2f}", "P&L %": "{:+.2f}%",
+        "Precio Medio": "${:,.2f}", "Valor Actual": "${:,.2f}",
+        "G/P $": "{:+,.2f}", "P&L %": "{:+.2f}%",
         "Obj. Compra": "${:,.2f}", "Obj. Venta": "${:,.2f}",
     }, na_rep="—")
 )
@@ -449,6 +511,15 @@ else:
 
     st.markdown(f"### {info['nombre']}  ·  *{info['sector']}*")
 
+    # Resumen de tu posición (solo si ingresaste cantidad y precio de compra)
+    if pd.notna(fila_sel["G/P $"]):
+        p1, p2, p3, p4 = st.columns(4)
+        p1.metric("Precio de compra", f"${fila_sel['Precio Medio']:,.2f}")
+        p2.metric("Precio actual", f"${fila_sel['Precio Actual']:,.2f}")
+        p3.metric("Ganancia / Pérdida", f"{fila_sel['G/P $']:+,.2f} $",
+                  f"{fila_sel['P&L %']:+.2f}%")
+        p4.metric("Valor de la posición", f"${fila_sel['Valor Actual']:,.2f}")
+
     d1, d2, d3 = st.columns([1, 1, 2])
     color = COLOR_VEREDICTO.get(fila_sel["Veredicto"], "#78909c")
     d1.markdown(
@@ -456,7 +527,7 @@ else:
         f"text-align:center;color:#0e1117;font-weight:800;font-size:1.3rem;'>"
         f"{fila_sel['Veredicto']}</div>", unsafe_allow_html=True)
     d2.metric("RSI (14)", f"{fila_sel['RSI']:.0f}" if pd.notna(fila_sel['RSI']) else "—")
-    d3.info(f"📝 {fila_sel['Justificación']}")
+    d3.info(f"📝 Recomendación: {fila_sel['Justificación']}")
 
     fig = construir_grafico(
         historicos[ticker_sel], ticker_sel,
