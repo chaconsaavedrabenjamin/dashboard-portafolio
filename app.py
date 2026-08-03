@@ -56,6 +56,32 @@ st.markdown(
 
 COLOR_VEREDICTO = {"COMPRAR": "#26a69a", "MANTENER": "#f6c744", "VENDER": "#ef5350"}
 
+# Etiquetas del selector de fuente de datos (compartidas por las dos secciones).
+_ETIQUETAS_FUENTE = {
+    "auto": "Automática (Twelve Data → Yahoo → Stooq)",
+    "twelvedata": "Solo Twelve Data (requiere API key)",
+    "yahoo": "Solo Yahoo Finance",
+    "stooq": "Solo Stooq (sin API key)",
+}
+
+# Universo por defecto para el escáner de oportunidades (acciones populares de EE.UU.).
+UNIVERSO_SUGERIDO = ["AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "META", "TSLA",
+                     "AMD", "NFLX", "JPM", "V", "KO", "DIS", "PYPL", "INTC"]
+
+
+def estilo_veredicto(val: str) -> str:
+    """Fondo de color para la celda de veredicto."""
+    return (f"background-color: {COLOR_VEREDICTO.get(val, '#78909c')}; "
+            "color: #0e1117; font-weight: 700;")
+
+
+def estilo_gp(val: float) -> str:
+    """Texto verde si hay ganancia, rojo si hay pérdida."""
+    if pd.isna(val):
+        return ""
+    return f"color: {'#26a69a' if val >= 0 else '#ef5350'}; font-weight: 700;"
+
+
 # ---------------------------------------------------------------------------
 # 1b. PUERTA DE ACCESO (login): nada se renderiza sin autenticación
 # ---------------------------------------------------------------------------
@@ -141,9 +167,217 @@ def construir_grafico(df: pd.DataFrame, ticker: str,
     return fig
 
 
+def grafico_distribucion(tabla: pd.DataFrame) -> go.Figure | None:
+    """Donut con el peso (por valor) de cada acción. None si no hay posiciones."""
+    d = tabla.dropna(subset=["Valor Actual"])
+    d = d[d["Valor Actual"] > 0]
+    if d.empty:
+        return None
+    fig = go.Figure(go.Pie(
+        labels=d["Ticker"], values=d["Valor Actual"], hole=0.55,
+        textinfo="label+percent", textposition="outside",
+        marker=dict(line=dict(color="#0e1117", width=2)),
+    ))
+    fig.update_layout(
+        template="plotly_dark", height=400, margin=dict(l=10, r=10, t=20, b=10),
+        showlegend=True, legend=dict(orientation="v"),
+    )
+    return fig
+
+
 # ---------------------------------------------------------------------------
-# 4. SIDEBAR: ENTRADA DE DATOS
+# 3b. ANÁLISIS DE UNA LISTA DE TICKERS (reutilizado por ambas secciones)
 # ---------------------------------------------------------------------------
+def analizar_lista(df: pd.DataFrame, periodo: str, fuente: str,
+                   con_progreso: bool = True):
+    """
+    Descarga y analiza una lista de posiciones. Espera columnas:
+    Ticker, Cantidad, PrecioMedio, ObjetivoCompra, ObjetivoVenta.
+    Devuelve (tabla, historicos, alertas, fuentes).
+    """
+    resultados, historicos, alertas, fuentes = [], {}, [], set()
+    total = len(df)
+    barra = (st.progress(0.0, text="Descargando datos de mercado…")
+             if con_progreso and total else None)
+
+    for i, fila in enumerate(df.itertuples(index=False), start=1):
+        ticker = fila.Ticker
+        df_hist, fuente_usada = descargar_historico(ticker, periodo, fuente)
+        if not df_hist.empty:
+            fuentes.add(fuente_usada)
+        if barra:
+            barra.progress(i / total, text=f"Analizando {ticker}…")
+
+        if df_hist.empty or len(df_hist) < 30:
+            resultados.append({
+                "Ticker": ticker, "Veredicto": "SIN DATOS", "Score": np.nan,
+                "Precio Actual": np.nan, "RSI": np.nan,
+                "Cantidad": fila.Cantidad, "Precio Medio": fila.PrecioMedio,
+                "Valor Actual": np.nan, "G/P $": np.nan, "P&L %": np.nan,
+                "Obj. Compra": fila.ObjetivoCompra, "Obj. Venta": fila.ObjetivoVenta,
+                "Justificación": "No se pudieron obtener datos suficientes de este ticker.",
+            })
+            continue
+
+        df_ind = analysis.enriquecer_con_indicadores(df_hist)
+        historicos[ticker] = df_ind
+        an = analysis.analizar_accion(df_ind)
+
+        precio_actual = an["precio"]
+        tiene_pos = fila.PrecioMedio > 0 and fila.Cantidad > 0
+        valor_actual = precio_actual * fila.Cantidad
+        pnl_abs = (precio_actual - fila.PrecioMedio) * fila.Cantidad if tiene_pos else np.nan
+        pnl_pct = ((precio_actual - fila.PrecioMedio) / fila.PrecioMedio * 100
+                   if tiene_pos else np.nan)
+
+        alertas.extend(analysis.evaluar_alerta(
+            ticker, precio_actual, fila.ObjetivoCompra, fila.ObjetivoVenta))
+
+        resultados.append({
+            "Ticker": ticker, "Veredicto": an["veredicto"], "Score": an["puntuacion"],
+            "Precio Actual": precio_actual, "RSI": an["rsi"],
+            "Cantidad": fila.Cantidad, "Precio Medio": fila.PrecioMedio,
+            "Valor Actual": valor_actual, "G/P $": pnl_abs, "P&L %": pnl_pct,
+            "Obj. Compra": fila.ObjetivoCompra, "Obj. Venta": fila.ObjetivoVenta,
+            "Justificación": an["justificacion"],
+        })
+
+    if barra:
+        barra.empty()
+    return pd.DataFrame(resultados), historicos, alertas, fuentes
+
+
+# ---------------------------------------------------------------------------
+# 3c. PÁGINA "PROYECCIONES": descubrir oportunidades + seguimiento (watchlist)
+# ---------------------------------------------------------------------------
+def pagina_proyecciones() -> None:
+    st.title("🔭 Proyecciones")
+    st.caption("Descubre acciones interesantes para comprar y monitorea las que te "
+               "interesan, con los mismos 4 criterios técnicos del análisis.")
+
+    st.sidebar.subheader("⚙️ Ajustes de Proyecciones")
+    periodo = st.sidebar.select_slider(
+        "Histórico a analizar:", options=["1y", "2y", "3y", "5y"], value="2y",
+        key="proy_periodo")
+    fuente = st.sidebar.selectbox(
+        "Fuente de datos:", options=list(_ETIQUETAS_FUENTE.keys()),
+        format_func=lambda k: _ETIQUETAS_FUENTE[k], index=0, key="proy_fuente")
+
+    tab_desc, tab_seg = st.tabs(["🔭 Descubrir oportunidades", "👁️ Mi seguimiento"])
+
+    # ---------------- Descubrir oportunidades ----------------
+    with tab_desc:
+        st.markdown("Analizo una lista de acciones y te muestro las que **hoy** salen "
+                    "recomendadas para **comprar** (ordenadas por fuerza de la señal).")
+        texto = st.text_area(
+            "Acciones a escanear (separadas por comas):",
+            value=", ".join(UNIVERSO_SUGERIDO), key="proy_universo",
+            help="Edita la lista con las acciones que quieras vigilar.")
+        tickers = [t.strip().upper() for t in texto.split(",") if t.strip()]
+
+        if st.button("🔎 Escanear ahora", key="btn_escanear", type="primary"):
+            if not tickers:
+                st.info("Escribe al menos una acción para escanear.")
+            else:
+                df = pd.DataFrame({"Ticker": tickers, "Cantidad": 0.0, "PrecioMedio": 0.0,
+                                   "ObjetivoCompra": 0.0, "ObjetivoVenta": 0.0})
+                tabla, _, _, fuentes = analizar_lista(df, periodo, fuente)
+                if fuentes:
+                    st.caption(f"📡 Datos obtenidos de: **{', '.join(sorted(fuentes))}**")
+                validos = tabla[tabla["Veredicto"] != "SIN DATOS"].sort_values(
+                    "Score", ascending=False)
+                comprar = validos[validos["Veredicto"] == "COMPRAR"]
+                if comprar.empty:
+                    st.warning("Ninguna acción de la lista sale como COMPRAR hoy. "
+                               "Abajo tienes el ranking por fuerza de señal.")
+                else:
+                    st.success(f"✅ {len(comprar)} oportunidad(es) de compra hoy: "
+                               f"{', '.join(comprar['Ticker'])}.")
+                cols = ["Ticker", "Veredicto", "Score", "Precio Actual", "RSI", "Justificación"]
+                st.dataframe(
+                    validos[cols].style
+                    .map(estilo_veredicto, subset=["Veredicto"])
+                    .format({"Precio Actual": "${:,.2f}", "RSI": "{:.0f}",
+                             "Score": "{:+.0f}"}, na_rep="—"),
+                    use_container_width=True, hide_index=True)
+                st.caption("Score = suma de los 4 criterios (+ alcista / − bajista). "
+                           "≥ +2 → COMPRAR · ≤ −2 → VENDER.")
+
+    # ---------------- Mi seguimiento (watchlist) ----------------
+    with tab_seg:
+        st.markdown("Añade acciones que te interesan y las monitoreo **hasta que sea "
+                    "recomendable comprarlas** (veredicto COMPRAR, o precio ≤ tu objetivo).")
+        base = pd.DataFrame([
+            {"Ticker": "NVDA", "ObjetivoCompra": 0.0},
+            {"Ticker": "AMZN", "ObjetivoCompra": 0.0},
+        ])
+        editado = st.data_editor(
+            base, num_rows="dynamic", hide_index=True, use_container_width=True,
+            key="editor_seguimiento",
+            column_config={
+                "Ticker": st.column_config.TextColumn("Ticker", help="Ej: NVDA, AMZN"),
+                "ObjetivoCompra": st.column_config.NumberColumn(
+                    "🎯 Precio objetivo de compra ($)", min_value=0.0, format="$%.2f",
+                    help="Opcional: precio al que te gustaría comprar."),
+            })
+        edf = editado.copy()
+        edf["Ticker"] = edf["Ticker"].astype(str).str.strip().str.upper()
+        edf["ObjetivoCompra"] = pd.to_numeric(edf["ObjetivoCompra"], errors="coerce").fillna(0.0)
+        edf = edf[~edf["Ticker"].isin(["", "NAN", "NONE"])]
+
+        if edf.empty:
+            st.info("Añade al menos una acción para seguir.")
+        else:
+            df = pd.DataFrame({
+                "Ticker": edf["Ticker"].values, "Cantidad": 0.0, "PrecioMedio": 0.0,
+                "ObjetivoCompra": edf["ObjetivoCompra"].values, "ObjetivoVenta": 0.0,
+            })
+            tabla, _, _, fuentes = analizar_lista(df, periodo, fuente)
+            if fuentes:
+                st.caption(f"📡 Datos obtenidos de: **{', '.join(sorted(fuentes))}**")
+
+            def estado_compra(row: pd.Series) -> str:
+                if row["Veredicto"] == "SIN DATOS":
+                    return "—"
+                if row["Veredicto"] == "COMPRAR":
+                    return "✅ ¡Comprar ya!"
+                if (row["Obj. Compra"] > 0 and pd.notna(row["Precio Actual"])
+                        and row["Precio Actual"] <= row["Obj. Compra"]):
+                    return "✅ En tu precio objetivo"
+                return "⏳ Esperar"
+
+            tabla["¿Comprar?"] = tabla.apply(estado_compra, axis=1)
+            cols = ["Ticker", "¿Comprar?", "Veredicto", "Precio Actual",
+                    "Obj. Compra", "RSI", "Justificación"]
+            st.dataframe(
+                tabla[cols].style
+                .map(estilo_veredicto, subset=["Veredicto"])
+                .format({"Precio Actual": "${:,.2f}", "Obj. Compra": "${:,.2f}",
+                         "RSI": "{:.0f}"}, na_rep="—"),
+                use_container_width=True, hide_index=True)
+
+            listos = tabla[tabla["¿Comprar?"].str.startswith("✅")]
+            if not listos.empty:
+                st.success(f"🔔 {len(listos)} acción(es) en zona de compra: "
+                           f"{', '.join(listos['Ticker'])}.")
+                for _, r in listos.iterrows():
+                    st.info(f"**{r['Ticker']}** — {r['Justificación']}")
+            else:
+                st.caption("Ninguna está aún en zona de compra. Sigue monitoreando. ⏳")
+
+
+# ---------------------------------------------------------------------------
+# 4. ROUTER DE SECCIONES + SIDEBAR
+# ---------------------------------------------------------------------------
+seccion = st.sidebar.radio("📂 Sección", ["📊 Mi portafolio", "🔭 Proyecciones"])
+st.sidebar.divider()
+
+# La sección de Proyecciones se dibuja aparte y detiene aquí la ejecución,
+# así el cuerpo de "Mi portafolio" (más abajo) solo corre en su propia sección.
+if seccion == "🔭 Proyecciones":
+    pagina_proyecciones()
+    st.stop()
+
 st.sidebar.title("⚙️ Configuración")
 st.sidebar.markdown("Carga tu portafolio o escribe los tickers a analizar.")
 
@@ -158,13 +392,7 @@ periodo = st.sidebar.select_slider(
     help="Se necesitan ~200 sesiones para calcular la SMA 200.",
 )
 
-# Selector de fuente de datos con respaldo automático.
-_ETIQUETAS_FUENTE = {
-    "auto": "Automática (Twelve Data → Yahoo → Stooq)",
-    "twelvedata": "Solo Twelve Data (requiere API key)",
-    "yahoo": "Solo Yahoo Finance",
-    "stooq": "Solo Stooq (sin API key)",
-}
+# Selector de fuente de datos (etiquetas en la constante global _ETIQUETAS_FUENTE).
 fuente_datos = st.sidebar.selectbox(
     "Fuente de datos:", options=list(_ETIQUETAS_FUENTE.keys()),
     format_func=lambda k: _ETIQUETAS_FUENTE[k], index=0,
@@ -352,55 +580,9 @@ else:
 st.divider()
 
 
-# ---- 5b. Descarga de datos y análisis -------------------------------------
-resultados: list[dict] = []
-historicos: dict[str, pd.DataFrame] = {}
-alertas_disparadas: list[dict] = []
-fuentes_usadas: set[str] = set()
-
-barra = st.progress(0.0, text="Descargando datos de mercado…")
-for i, fila in enumerate(portafolio.itertuples(index=False), start=1):
-    ticker = fila.Ticker
-    df_hist, fuente_usada = descargar_historico(ticker, periodo, fuente_datos)
-    if not df_hist.empty:
-        fuentes_usadas.add(fuente_usada)
-    barra.progress(i / len(portafolio), text=f"Analizando {ticker}…")
-
-    if df_hist.empty or len(df_hist) < 30:
-        resultados.append({
-            "Ticker": ticker, "Veredicto": "SIN DATOS", "Precio Actual": np.nan,
-            "RSI": np.nan, "Cantidad": fila.Cantidad, "Precio Medio": fila.PrecioMedio,
-            "Valor Actual": np.nan, "G/P $": np.nan, "P&L %": np.nan,
-            "Obj. Compra": fila.ObjetivoCompra, "Obj. Venta": fila.ObjetivoVenta,
-            "Justificación": "No se pudieron obtener datos suficientes de este ticker.",
-        })
-        continue
-
-    df_ind = analysis.enriquecer_con_indicadores(df_hist)
-    historicos[ticker] = df_ind
-    an = analysis.analizar_accion(df_ind)
-
-    precio_actual = an["precio"]
-    tiene_pos = fila.PrecioMedio > 0 and fila.Cantidad > 0
-    valor_actual = precio_actual * fila.Cantidad
-    pnl_abs = (precio_actual - fila.PrecioMedio) * fila.Cantidad if tiene_pos else np.nan
-    pnl_pct = ((precio_actual - fila.PrecioMedio) / fila.PrecioMedio * 100
-               if tiene_pos else np.nan)
-
-    # Evaluar alertas de precio para este ticker
-    alertas_disparadas.extend(analysis.evaluar_alerta(
-        ticker, precio_actual, fila.ObjetivoCompra, fila.ObjetivoVenta))
-
-    resultados.append({
-        "Ticker": ticker, "Veredicto": an["veredicto"], "Precio Actual": precio_actual,
-        "RSI": an["rsi"], "Cantidad": fila.Cantidad, "Precio Medio": fila.PrecioMedio,
-        "Valor Actual": valor_actual, "G/P $": pnl_abs, "P&L %": pnl_pct,
-        "Obj. Compra": fila.ObjetivoCompra, "Obj. Venta": fila.ObjetivoVenta,
-        "Justificación": an["justificacion"],
-    })
-
-barra.empty()
-tabla = pd.DataFrame(resultados)
+# ---- 5b. Descarga de datos y análisis (función reutilizable) --------------
+tabla, historicos, alertas_disparadas, fuentes_usadas = analizar_lista(
+    portafolio, periodo, fuente_datos)
 
 # Indicamos de qué fuente(s) salieron los datos (útil cuando Yahoo falla).
 if fuentes_usadas:
@@ -460,25 +642,23 @@ c4.metric("🚦 Señales técnicas", f"{n_compra} compra / {n_venta} venta")
 st.divider()
 
 
+# ---- 5d-bis. Distribución del portafolio (peso por acción) ----------------
+if tiene_posiciones:
+    fig_dist = grafico_distribucion(tabla)
+    if fig_dist is not None:
+        st.subheader("🥧 Distribución del portafolio")
+        st.caption("Peso de cada acción sobre el valor total de tu cartera.")
+        st.plotly_chart(fig_dist, use_container_width=True)
+        st.divider()
+
+
 # ---- 5e. Tabla de recomendaciones -----------------------------------------
 st.subheader("🚦 Recomendaciones por acción")
-
-
-def estilo_veredicto(val: str) -> str:
-    return f"background-color: {COLOR_VEREDICTO.get(val, '#78909c')}; color: #0e1117; font-weight: 700;"
 
 
 cols_mostrar = ["Ticker", "Veredicto", "Precio Actual", "RSI", "Cantidad",
                 "Precio Medio", "Valor Actual", "G/P $", "P&L %", "Obj. Compra",
                 "Obj. Venta", "Justificación"]
-
-
-def estilo_gp(val: float) -> str:
-    """Verde si hay ganancia, rojo si hay pérdida."""
-    if pd.isna(val):
-        return ""
-    return f"color: {'#26a69a' if val >= 0 else '#ef5350'}; font-weight: 700;"
-
 
 tabla_estilizada = (
     tabla[cols_mostrar].style
