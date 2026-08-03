@@ -77,7 +77,8 @@ FUENTES = {
 }
 
 # Orden de intento cuando la fuente es "auto".
-_ORDEN_AUTO = ["yahoo", "stooq", "twelvedata"]
+# Twelve Data va primero por ser la más fiable (si no hay API key, se salta sola).
+_ORDEN_AUTO = ["twelvedata", "yahoo", "stooq"]
 
 _PERIODO_DIAS = {"5d": 10, "1mo": 40, "1y": 365, "2y": 730, "3y": 1095, "5y": 1825}
 

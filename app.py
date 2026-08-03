@@ -158,10 +158,10 @@ periodo = st.sidebar.select_slider(
 
 # Selector de fuente de datos con respaldo automático.
 _ETIQUETAS_FUENTE = {
-    "auto": "Automática (Yahoo → Stooq → Twelve Data)",
+    "auto": "Automática (Twelve Data → Yahoo → Stooq)",
+    "twelvedata": "Solo Twelve Data (requiere API key)",
     "yahoo": "Solo Yahoo Finance",
     "stooq": "Solo Stooq (sin API key)",
-    "twelvedata": "Solo Twelve Data (requiere API key)",
 }
 fuente_datos = st.sidebar.selectbox(
     "Fuente de datos:", options=list(_ETIQUETAS_FUENTE.keys()),
