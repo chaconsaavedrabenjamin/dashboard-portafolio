@@ -318,6 +318,7 @@ def pagina_proyecciones() -> None:
             ])
         editado = st.data_editor(
             st.session_state["seguimiento_df"], num_rows="dynamic",
+            key="seguimiento_editor",
             hide_index=True, use_container_width=True,
             column_config={
                 "Ticker": st.column_config.TextColumn("Ticker", help="Ej: NVDA, AMZN"),
@@ -325,7 +326,6 @@ def pagina_proyecciones() -> None:
                     "🎯 Precio objetivo de compra ($)", min_value=0.0, format="$%.2f",
                     help="Opcional: precio al que te gustaría comprar."),
             })
-        st.session_state["seguimiento_df"] = editado
 
         if storage.configurado():
             sc1, sc2 = st.columns(2)
@@ -344,6 +344,7 @@ def pagina_proyecciones() -> None:
                     df_nube, _ = storage.cargar(usuario, "seguimiento", cols_seg)
                 if not df_nube.empty:
                     st.session_state["seguimiento_df"] = df_nube
+                    st.session_state.pop("seguimiento_editor", None)  # fuerza recarga
                     st.rerun()
                 else:
                     st.info("Aún no tienes seguimiento guardado para tu usuario.")
@@ -512,8 +513,11 @@ def _editor_mi_cartera() -> pd.DataFrame:
              "ObjetivoCompra": 0.0, "ObjetivoVenta": 0.0},
         ])
 
+    # Usamos una `key` estable y NO reescribimos la tabla en cada recarga: así el
+    # editor gestiona sus propias ediciones y no se "borra" el primer intento.
     editado = st.data_editor(
         st.session_state["cartera_df"], num_rows="dynamic",
+        key="cartera_editor",
         hide_index=True, use_container_width=True,
         column_config={
             "Ticker": st.column_config.TextColumn("Ticker", help="Ej: AAPL, MSFT, TSLA"),
@@ -528,8 +532,6 @@ def _editor_mi_cartera() -> pd.DataFrame:
                 "🔴 Obj. venta ($)", min_value=0.0, format="$%.2f"),
         },
     )
-    # Persistimos lo editado en la sesión (sobrevive al navegar entre secciones).
-    st.session_state["cartera_df"] = editado
     cartera = _normalizar(editado.copy())
 
     # Guardado permanente en Google Sheets (si está configurado).
@@ -546,6 +548,7 @@ def _editor_mi_cartera() -> pd.DataFrame:
                 df_nube, _ = storage.cargar(usuario, "cartera", cols_nube)
             if not df_nube.empty:
                 st.session_state["cartera_df"] = _normalizar(df_nube)
+                st.session_state.pop("cartera_editor", None)  # fuerza recarga del editor
                 st.rerun()
             else:
                 st.info("Aún no tienes una cartera guardada para tu usuario.")
