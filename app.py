@@ -307,19 +307,21 @@ def pagina_proyecciones() -> None:
     with tab_seg:
         st.markdown("Añade acciones que te interesan y las monitoreo **hasta que sea "
                     "recomendable comprarlas** (veredicto COMPRAR, o precio ≤ tu objetivo).")
-        base = pd.DataFrame([
-            {"Ticker": "NVDA", "ObjetivoCompra": 0.0},
-            {"Ticker": "AMZN", "ObjetivoCompra": 0.0},
-        ])
+        if "seguimiento_df" not in st.session_state:
+            st.session_state["seguimiento_df"] = pd.DataFrame([
+                {"Ticker": "NVDA", "ObjetivoCompra": 0.0},
+                {"Ticker": "AMZN", "ObjetivoCompra": 0.0},
+            ])
         editado = st.data_editor(
-            base, num_rows="dynamic", hide_index=True, use_container_width=True,
-            key="editor_seguimiento",
+            st.session_state["seguimiento_df"], num_rows="dynamic",
+            hide_index=True, use_container_width=True,
             column_config={
                 "Ticker": st.column_config.TextColumn("Ticker", help="Ej: NVDA, AMZN"),
                 "ObjetivoCompra": st.column_config.NumberColumn(
                     "🎯 Precio objetivo de compra ($)", min_value=0.0, format="$%.2f",
                     help="Opcional: precio al que te gustaría comprar."),
             })
+        st.session_state["seguimiento_df"] = editado
         edf = editado.copy()
         edf["Ticker"] = edf["Ticker"].astype(str).str.strip().str.upper()
         edf["ObjetivoCompra"] = pd.to_numeric(edf["ObjetivoCompra"], errors="coerce").fillna(0.0)
@@ -474,13 +476,15 @@ def _editor_mi_cartera() -> pd.DataFrame:
         "**qué precio** las compraste. Los objetivos de venta/compra son opcionales. "
         "Para añadir filas usa el icono ➕ de la tabla; para borrar, marca la fila y pulsa 🗑️."
     )
-    base = pd.DataFrame([
-        {"Ticker": "AAPL", "Cantidad": 10.0, "PrecioMedio": 180.0,
-         "ObjetivoCompra": 0.0, "ObjetivoVenta": 0.0},
-    ])
+    # Guardamos la cartera en la sesión para que NO se pierda al cambiar de sección.
+    if "cartera_df" not in st.session_state:
+        st.session_state["cartera_df"] = pd.DataFrame([
+            {"Ticker": "AAPL", "Cantidad": 10.0, "PrecioMedio": 180.0,
+             "ObjetivoCompra": 0.0, "ObjetivoVenta": 0.0},
+        ])
     editado = st.data_editor(
-        base, num_rows="dynamic", hide_index=True, use_container_width=True,
-        key="editor_mi_cartera",
+        st.session_state["cartera_df"], num_rows="dynamic",
+        hide_index=True, use_container_width=True,
         column_config={
             "Ticker": st.column_config.TextColumn("Ticker", help="Ej: AAPL, MSFT, TSLA"),
             "Cantidad": st.column_config.NumberColumn(
@@ -494,6 +498,8 @@ def _editor_mi_cartera() -> pd.DataFrame:
                 "🔴 Obj. venta ($)", min_value=0.0, format="$%.2f"),
         },
     )
+    # Persistimos lo editado: sobrevive al navegar entre secciones/pestañas.
+    st.session_state["cartera_df"] = editado
     return _normalizar(editado.copy())
 
 
