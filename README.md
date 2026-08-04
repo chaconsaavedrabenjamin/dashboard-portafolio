@@ -17,6 +17,7 @@ con la app cerrada, gracias a un vigilante en GitHub Actions).
 | `auth.py` | Pantalla de acceso (login) con usuarios/contraseñas. |
 | `analysis.py` | Indicadores, lógica de decisión y evaluación de alertas (reutilizable). |
 | `notifications.py` | Envío de alertas por email (SMTP) y Telegram (solo librería estándar). |
+| `storage.py` | Guardado permanente de la cartera por usuario en Google Sheets. |
 | `alert_checker.py` | Vigilante autónomo de precios (para correr sin la app abierta). |
 | `.github/workflows/alertas.yml` | Cron de GitHub Actions que ejecuta el vigilante. |
 | `requirements.txt` | Dependencias con versiones fijadas. |
@@ -157,6 +158,46 @@ definen en la sección `[credentials]` de `.streamlit/secrets.toml`:
 > 💡 **Recomendación de seguridad:** cambia las contraseñas por unas nuevas (las
 > compartidas en el chat conviene rotarlas) y evita reutilizar contraseñas
 > personales. Este login protege el acceso a la vista, pero no cifra los datos.
+
+---
+
+## ☁️ 5. Guardado permanente en Google Sheets (opcional)
+
+Sin esto, la cartera solo vive durante la sesión (se pierde al refrescar o cerrar).
+Con esto, cada usuario guarda su cartera y su lista de seguimiento en una hoja de
+Google, y persisten entre sesiones y dispositivos. Es una configuración de una vez.
+
+### a) Crear la cuenta de servicio de Google
+1. Entra en **https://console.cloud.google.com** y crea un proyecto (arriba, "New Project").
+2. Ve a **APIs & Services → Library**, busca **Google Sheets API** y pulsa **Enable**.
+3. Ve a **APIs & Services → Credentials → Create credentials → Service account**.
+   Ponle un nombre y crea. No hace falta asignar roles.
+4. Abre la cuenta de servicio creada → pestaña **Keys → Add key → Create new key →
+   JSON**. Se descarga un archivo `.json`: guárdalo.
+
+### b) Crear y compartir la hoja de cálculo
+5. Crea una hoja nueva en **https://sheets.google.com**.
+6. Copia su **ID**: en la URL `https://docs.google.com/spreadsheets/d/`**`ESTO`**`/edit`.
+7. Pulsa **Compartir** y comparte la hoja (como *Editor*) con el email de la cuenta
+   de servicio (el campo `client_email` del JSON, termina en `iam.gserviceaccount.com`).
+
+### c) Poner las credenciales en los *secrets*
+8. En `.streamlit/secrets.toml` (local) o en **Streamlit Cloud → Settings → Secrets**,
+   añade el ID de la hoja y el contenido del JSON (ver `.streamlit/secrets.toml.example`):
+
+   ```toml
+   GSHEET_ID = "el-id-de-tu-hoja"
+
+   [gcp_service_account]
+   type = "service_account"
+   project_id = "..."
+   private_key = "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+   client_email = "...@....iam.gserviceaccount.com"
+   # ...resto de campos del JSON...
+   ```
+
+Al reiniciar, en "Mi cartera" aparecen los botones **💾 Guardar** y **🔄 Recargar**.
+La app crea sola dos pestañas en tu hoja: `cartera` y `seguimiento`.
 
 ---
 

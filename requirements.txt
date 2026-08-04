@@ -12,3 +12,6 @@ plotly>=5.24
 # certifi provee los certificados CA (evita errores SSL en macOS).
 requests>=2.31
 certifi>=2023.7.22
+# Guardado permanente de la cartera en Google Sheets (por usuario).
+gspread>=6.0
+google-auth>=2.0

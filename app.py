@@ -27,6 +27,7 @@ from plotly.subplots import make_subplots
 import analysis
 import auth
 import notifications
+import storage
 
 # ---------------------------------------------------------------------------
 # 1. CONFIGURACIÓN GENERAL DE LA PÁGINA
@@ -307,8 +308,16 @@ def pagina_proyecciones() -> None:
     with tab_seg:
         st.markdown("Añade acciones que te interesan y las monitoreo **hasta que sea "
                     "recomendable comprarlas** (veredicto COMPRAR, o precio ≤ tu objetivo).")
+        usuario = st.session_state.get("usuario", "")
+        cols_seg = ["Ticker", "ObjetivoCompra"]
+
         if "seguimiento_df" not in st.session_state:
-            st.session_state["seguimiento_df"] = pd.DataFrame([
+            inicial = None
+            if storage.configurado():
+                df_nube, _ = storage.cargar(usuario, "seguimiento", cols_seg)
+                if not df_nube.empty:
+                    inicial = df_nube
+            st.session_state["seguimiento_df"] = inicial if inicial is not None else pd.DataFrame([
                 {"Ticker": "NVDA", "ObjetivoCompra": 0.0},
                 {"Ticker": "AMZN", "ObjetivoCompra": 0.0},
             ])
@@ -322,6 +331,15 @@ def pagina_proyecciones() -> None:
                     help="Opcional: precio al que te gustaría comprar."),
             })
         st.session_state["seguimiento_df"] = editado
+
+        if storage.configurado():
+            if st.button("💾 Guardar seguimiento en la nube", key="guardar_seg"):
+                dfg = editado.copy()
+                dfg["Ticker"] = dfg["Ticker"].astype(str).str.strip().str.upper()
+                dfg["ObjetivoCompra"] = pd.to_numeric(dfg["ObjetivoCompra"], errors="coerce").fillna(0.0)
+                dfg = dfg[~dfg["Ticker"].isin(["", "NAN", "NONE"])]
+                ok, msg = storage.guardar(usuario, "seguimiento", cols_seg, dfg)
+                (st.success if ok else st.error)(msg)
         edf = editado.copy()
         edf["Ticker"] = edf["Ticker"].astype(str).str.strip().str.upper()
         edf["ObjetivoCompra"] = pd.to_numeric(edf["ObjetivoCompra"], errors="coerce").fillna(0.0)
@@ -476,12 +494,21 @@ def _editor_mi_cartera() -> pd.DataFrame:
         "**qué precio** las compraste. Los objetivos de venta/compra son opcionales. "
         "Para añadir filas usa el icono ➕ de la tabla; para borrar, marca la fila y pulsa 🗑️."
     )
-    # Guardamos la cartera en la sesión para que NO se pierda al cambiar de sección.
+    usuario = st.session_state.get("usuario", "")
+    cols_nube = ["Ticker", "Cantidad", "PrecioMedio", "ObjetivoCompra", "ObjetivoVenta"]
+
+    # Primera carga de la sesión: intentamos traer la cartera guardada en la nube.
     if "cartera_df" not in st.session_state:
-        st.session_state["cartera_df"] = pd.DataFrame([
+        inicial = None
+        if storage.configurado():
+            df_nube, _ = storage.cargar(usuario, "cartera", cols_nube)
+            if not df_nube.empty:
+                inicial = _normalizar(df_nube)
+        st.session_state["cartera_df"] = inicial if inicial is not None else pd.DataFrame([
             {"Ticker": "AAPL", "Cantidad": 10.0, "PrecioMedio": 180.0,
              "ObjetivoCompra": 0.0, "ObjetivoVenta": 0.0},
         ])
+
     editado = st.data_editor(
         st.session_state["cartera_df"], num_rows="dynamic",
         hide_index=True, use_container_width=True,
@@ -498,9 +525,26 @@ def _editor_mi_cartera() -> pd.DataFrame:
                 "🔴 Obj. venta ($)", min_value=0.0, format="$%.2f"),
         },
     )
-    # Persistimos lo editado: sobrevive al navegar entre secciones/pestañas.
+    # Persistimos lo editado en la sesión (sobrevive al navegar entre secciones).
     st.session_state["cartera_df"] = editado
-    return _normalizar(editado.copy())
+    cartera = _normalizar(editado.copy())
+
+    # Guardado permanente en Google Sheets (si está configurado).
+    if storage.configurado():
+        bcol1, bcol2 = st.columns(2)
+        if bcol1.button("💾 Guardar mi cartera en la nube", use_container_width=True):
+            ok, msg = storage.guardar(usuario, "cartera", cols_nube, cartera)
+            (st.success if ok else st.error)(msg)
+        if bcol2.button("🔄 Recargar desde la nube", use_container_width=True):
+            df_nube, _ = storage.cargar(usuario, "cartera", cols_nube)
+            if not df_nube.empty:
+                st.session_state["cartera_df"] = _normalizar(df_nube)
+            st.rerun()
+    else:
+        st.caption("☁️ Configura Google Sheets en los *secrets* para guardar tu "
+                   "cartera de forma permanente (ver README).")
+
+    return cartera
 
 
 def obtener_cartera() -> pd.DataFrame:
