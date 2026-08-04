@@ -54,16 +54,13 @@ def _cliente():
 
 
 def _worksheet(nombre: str, encabezados: list[str]):
-    """Devuelve la pestaña `nombre` de la hoja, creándola con encabezados si no existe."""
+    """Devuelve la pestaña `nombre`, creándola si no existe (sin llamadas extra)."""
     import streamlit as st
     hoja = _cliente().open_by_key(st.secrets["GSHEET_ID"])
     try:
-        ws = hoja.worksheet(nombre)
+        return hoja.worksheet(nombre)
     except Exception:
-        ws = hoja.add_worksheet(title=nombre, rows=200, cols=max(10, len(encabezados)))
-    if not ws.get_all_values():           # pestaña vacía → escribimos encabezados
-        ws.append_row(encabezados)
-    return ws
+        return hoja.add_worksheet(title=nombre, rows=200, cols=max(10, len(encabezados)))
 
 
 def _valor(x):
@@ -111,12 +108,11 @@ def guardar(usuario: str, nombre: str, columnas: list[str],
             nuevas.append({"Usuario": usuario, **{c: _valor(row.get(c, "")) for c in columnas}})
 
         encabezados = ["Usuario"] + columnas
-        cuerpo = [[r.get(c, "") for c in encabezados] for r in (otros + nuevas)]
+        todo = [encabezados] + [[r.get(c, "") for c in encabezados] for r in (otros + nuevas)]
 
+        # Una sola escritura (más rápida y atómica que borrar + añadir por partes).
         ws.clear()
-        ws.append_row(encabezados)
-        if cuerpo:
-            ws.append_rows(cuerpo, value_input_option="USER_ENTERED")
+        ws.update(range_name="A1", values=todo, value_input_option="USER_ENTERED")
         return True, f"Guardado en la nube ({len(nuevas)} fila(s))."
     except Exception as exc:
         return False, f"Error al guardar: {exc}"

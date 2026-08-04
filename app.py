@@ -312,12 +312,7 @@ def pagina_proyecciones() -> None:
         cols_seg = ["Ticker", "ObjetivoCompra"]
 
         if "seguimiento_df" not in st.session_state:
-            inicial = None
-            if storage.configurado():
-                df_nube, _ = storage.cargar(usuario, "seguimiento", cols_seg)
-                if not df_nube.empty:
-                    inicial = df_nube
-            st.session_state["seguimiento_df"] = inicial if inicial is not None else pd.DataFrame([
+            st.session_state["seguimiento_df"] = pd.DataFrame([
                 {"Ticker": "NVDA", "ObjetivoCompra": 0.0},
                 {"Ticker": "AMZN", "ObjetivoCompra": 0.0},
             ])
@@ -333,13 +328,25 @@ def pagina_proyecciones() -> None:
         st.session_state["seguimiento_df"] = editado
 
         if storage.configurado():
-            if st.button("💾 Guardar seguimiento en la nube", key="guardar_seg"):
+            sc1, sc2 = st.columns(2)
+            if sc1.button("💾 Guardar seguimiento en la nube", key="guardar_seg",
+                          use_container_width=True):
                 dfg = editado.copy()
                 dfg["Ticker"] = dfg["Ticker"].astype(str).str.strip().str.upper()
                 dfg["ObjetivoCompra"] = pd.to_numeric(dfg["ObjetivoCompra"], errors="coerce").fillna(0.0)
                 dfg = dfg[~dfg["Ticker"].isin(["", "NAN", "NONE"])]
-                ok, msg = storage.guardar(usuario, "seguimiento", cols_seg, dfg)
+                with st.spinner("Guardando en Google Sheets…"):
+                    ok, msg = storage.guardar(usuario, "seguimiento", cols_seg, dfg)
                 (st.success if ok else st.error)(msg)
+            if sc2.button("☁️ Cargar seguimiento guardado", key="cargar_seg",
+                          use_container_width=True):
+                with st.spinner("Cargando desde Google Sheets…"):
+                    df_nube, _ = storage.cargar(usuario, "seguimiento", cols_seg)
+                if not df_nube.empty:
+                    st.session_state["seguimiento_df"] = df_nube
+                    st.rerun()
+                else:
+                    st.info("Aún no tienes seguimiento guardado para tu usuario.")
         edf = editado.copy()
         edf["Ticker"] = edf["Ticker"].astype(str).str.strip().str.upper()
         edf["ObjetivoCompra"] = pd.to_numeric(edf["ObjetivoCompra"], errors="coerce").fillna(0.0)
@@ -497,14 +504,10 @@ def _editor_mi_cartera() -> pd.DataFrame:
     usuario = st.session_state.get("usuario", "")
     cols_nube = ["Ticker", "Cantidad", "PrecioMedio", "ObjetivoCompra", "ObjetivoVenta"]
 
-    # Primera carga de la sesión: intentamos traer la cartera guardada en la nube.
+    # Arrancamos con el ejemplo (o lo que haya en la sesión). La carga desde la
+    # nube es por botón, para no bloquear el arranque con la llamada a Google.
     if "cartera_df" not in st.session_state:
-        inicial = None
-        if storage.configurado():
-            df_nube, _ = storage.cargar(usuario, "cartera", cols_nube)
-            if not df_nube.empty:
-                inicial = _normalizar(df_nube)
-        st.session_state["cartera_df"] = inicial if inicial is not None else pd.DataFrame([
+        st.session_state["cartera_df"] = pd.DataFrame([
             {"Ticker": "AAPL", "Cantidad": 10.0, "PrecioMedio": 180.0,
              "ObjetivoCompra": 0.0, "ObjetivoVenta": 0.0},
         ])
@@ -531,15 +534,21 @@ def _editor_mi_cartera() -> pd.DataFrame:
 
     # Guardado permanente en Google Sheets (si está configurado).
     if storage.configurado():
+        st.caption("☁️ Tu cartera se guarda en Google Sheets. Pulsa **Guardar** al "
+                   "terminar, y **Cargar** para traer tu cartera guardada.")
         bcol1, bcol2 = st.columns(2)
         if bcol1.button("💾 Guardar mi cartera en la nube", use_container_width=True):
-            ok, msg = storage.guardar(usuario, "cartera", cols_nube, cartera)
+            with st.spinner("Guardando en Google Sheets…"):
+                ok, msg = storage.guardar(usuario, "cartera", cols_nube, cartera)
             (st.success if ok else st.error)(msg)
-        if bcol2.button("🔄 Recargar desde la nube", use_container_width=True):
-            df_nube, _ = storage.cargar(usuario, "cartera", cols_nube)
+        if bcol2.button("☁️ Cargar mi cartera guardada", use_container_width=True):
+            with st.spinner("Cargando desde Google Sheets…"):
+                df_nube, _ = storage.cargar(usuario, "cartera", cols_nube)
             if not df_nube.empty:
                 st.session_state["cartera_df"] = _normalizar(df_nube)
-            st.rerun()
+                st.rerun()
+            else:
+                st.info("Aún no tienes una cartera guardada para tu usuario.")
     else:
         st.caption("☁️ Configura Google Sheets en los *secrets* para guardar tu "
                    "cartera de forma permanente (ver README).")
