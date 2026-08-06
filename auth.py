@@ -24,6 +24,8 @@ import hmac
 
 import streamlit as st
 
+import branding
+
 
 def _credenciales() -> dict[str, str]:
     """Lee el diccionario usuario->contraseña desde st.secrets."""
@@ -50,10 +52,10 @@ def _pantalla_login() -> None:
     """Dibuja el formulario de acceso centrado."""
     col_izq, col_centro, col_der = st.columns([1, 1.4, 1])
     with col_centro:
-        st.markdown("<div style='height: 6vh'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='height: 4vh'></div>", unsafe_allow_html=True)
+        branding.logo_login()
         st.markdown(
-            "<h1 style='text-align:center;font-weight:600'>Acceso</h1>"
-            "<p style='text-align:center;color:#8b93a1'>"
+            "<p style='text-align:center;color:#9c948b;margin-top:4px'>"
             "Introduce tus credenciales para continuar.</p>",
             unsafe_allow_html=True,
         )

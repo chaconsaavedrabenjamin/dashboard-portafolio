@@ -26,6 +26,7 @@ from plotly.subplots import make_subplots
 
 import analysis
 import auth
+import branding
 import notifications
 import storage
 
@@ -47,27 +48,27 @@ st.markdown(
 
         /* Tipografía sobria */
         h1 { font-weight: 600; letter-spacing: -0.02em; font-size: 1.7rem; }
-        h2, h3 { font-weight: 600; letter-spacing: -0.01em; color: #eceef1; }
+        h2, h3 { font-weight: 600; letter-spacing: -0.01em; color: #f0ede8; }
 
         /* Tarjetas de métricas discretas */
         [data-testid="stMetric"] {
-            background-color: #171a21;
-            border: 1px solid #232733;
+            background-color: #2b2a29;
+            border: 1px solid #45413c;
             border-radius: 8px;
             padding: 14px 16px;
         }
         [data-testid="stMetricLabel"] p {
             font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase;
-            color: #8b93a1; font-weight: 500;
+            color: #9c948b; font-weight: 500;
         }
         [data-testid="stMetricValue"] { font-size: 1.5rem; font-weight: 600; }
 
         /* Separadores y barra lateral */
-        hr { border-color: #232733; margin: 0.8rem 0; }
-        [data-testid="stSidebar"] { border-right: 1px solid #232733; }
+        hr { border-color: #45413c; margin: 0.8rem 0; }
+        [data-testid="stSidebar"] { border-right: 1px solid #45413c; }
         [data-testid="stSidebar"] h2 {
             font-size: 0.74rem; letter-spacing: 0.08em; text-transform: uppercase;
-            color: #7d8493; font-weight: 600; margin-bottom: 0.2rem;
+            color: #9c948b; font-weight: 600; margin-bottom: 0.2rem;
         }
 
         /* Botones planos y formales */
@@ -77,8 +78,8 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Colores semánticos sobrios (verde/ámbar/rojo apagados).
-COLOR_VEREDICTO = {"COMPRAR": "#4f9d84", "MANTENER": "#c2a24a", "VENDER": "#c56b6b"}
+# Colores de veredicto: rojo de marca para VENDER; verde/ámbar sobrios para el resto.
+COLOR_VEREDICTO = {"COMPRAR": "#5f9e78", "MANTENER": "#c2a24a", "VENDER": "#d6472e"}
 
 # Etiquetas del selector de fuente de datos (compartidas por las dos secciones).
 _ETIQUETAS_FUENTE = {
@@ -100,10 +101,10 @@ def estilo_veredicto(val: str) -> str:
 
 
 def estilo_gp(val: float) -> str:
-    """Texto verde si hay ganancia, rojo si hay pérdida."""
+    """Texto verde si hay ganancia, rojo (de marca) si hay pérdida."""
     if pd.isna(val):
         return ""
-    return f"color: {'#26a69a' if val >= 0 else '#ef5350'}; font-weight: 700;"
+    return f"color: {'#5f9e78' if val >= 0 else '#d6472e'}; font-weight: 700;"
 
 
 # ---------------------------------------------------------------------------
@@ -112,7 +113,8 @@ def estilo_gp(val: float) -> str:
 if not auth.requerir_login():
     st.stop()
 
-# Usuario ya autenticado: mostramos su sesión y el botón de cerrar sesión.
+# Usuario ya autenticado: logo de marca + sesión + botón de cerrar sesión.
+branding.logo_sidebar()
 auth.barra_usuario()
 
 
@@ -147,7 +149,7 @@ def construir_grafico(df: pd.DataFrame, ticker: str,
     # Fila 1: velas + medias + bandas
     fig.add_trace(go.Candlestick(
         x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"],
-        name="Precio", increasing_line_color="#26a69a", decreasing_line_color="#ef5350",
+        name="Precio", increasing_line_color="#5f9e78", decreasing_line_color="#d6472e",
     ), row=1, col=1)
     fig.add_trace(go.Scatter(x=df.index, y=df["SMA50"], name="SMA 50",
                              line=dict(color="#f6c744", width=1.2)), row=1, col=1)
@@ -161,10 +163,10 @@ def construir_grafico(df: pd.DataFrame, ticker: str,
 
     # Zonas de compra (verde) y venta (rojo) sombreadas en el panel de precio
     if zona_compra:
-        fig.add_hrect(y0=zona_compra[0], y1=zona_compra[1], fillcolor="#26a69a",
+        fig.add_hrect(y0=zona_compra[0], y1=zona_compra[1], fillcolor="#5f9e78",
                       opacity=0.10, line_width=0, row=1, col=1)
     if zona_venta:
-        fig.add_hrect(y0=zona_venta[0], y1=zona_venta[1], fillcolor="#ef5350",
+        fig.add_hrect(y0=zona_venta[0], y1=zona_venta[1], fillcolor="#d6472e",
                       opacity=0.10, line_width=0, row=1, col=1)
 
     # Líneas horizontales de objetivos de precio (si están definidas)
@@ -178,7 +180,7 @@ def construir_grafico(df: pd.DataFrame, ticker: str,
                       annotation_position="top right", row=1, col=1)
 
     # Fila 2: MACD
-    colores_hist = np.where(df["MACD_hist"] >= 0, "#26a69a", "#ef5350")
+    colores_hist = np.where(df["MACD_hist"] >= 0, "#5f9e78", "#d6472e")
     fig.add_trace(go.Bar(x=df.index, y=df["MACD_hist"], name="Histograma",
                          marker_color=colores_hist), row=2, col=1)
     fig.add_trace(go.Scatter(x=df.index, y=df["MACD"], name="MACD",
@@ -189,8 +191,8 @@ def construir_grafico(df: pd.DataFrame, ticker: str,
     # Fila 3: RSI con zonas 30/70
     fig.add_trace(go.Scatter(x=df.index, y=df["RSI"], name="RSI",
                              line=dict(color="#26c6da", width=1.4)), row=3, col=1)
-    fig.add_hline(y=70, line=dict(color="#ef5350", width=0.8, dash="dash"), row=3, col=1)
-    fig.add_hline(y=30, line=dict(color="#26a69a", width=0.8, dash="dash"), row=3, col=1)
+    fig.add_hline(y=70, line=dict(color="#d6472e", width=0.8, dash="dash"), row=3, col=1)
+    fig.add_hline(y=30, line=dict(color="#5f9e78", width=0.8, dash="dash"), row=3, col=1)
 
     fig.update_layout(
         template="plotly_dark", height=760, margin=dict(l=10, r=10, t=50, b=10),

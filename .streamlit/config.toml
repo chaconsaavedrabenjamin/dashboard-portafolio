@@ -1,10 +1,10 @@
-# Tema oscuro formal y minimalista.
+# Tema oscuro con la paleta del logo V&S Invest (carbón + crema + rojo).
 [theme]
 base = "dark"
-primaryColor = "#5b7fb4"              # azul acero sobrio (botones, controles)
-backgroundColor = "#0f1116"           # fondo casi negro, ligeramente frío
-secondaryBackgroundColor = "#171a21"  # barra lateral y tarjetas
-textColor = "#dfe3e8"
+primaryColor = "#d6472e"              # rojo del logo (botones, controles)
+backgroundColor = "#201f1e"           # carbón (fondo)
+secondaryBackgroundColor = "#2b2a29"  # carbón claro (barra lateral, tarjetas)
+textColor = "#f0ede8"                 # crema
 font = "sans serif"
 
 [server]
