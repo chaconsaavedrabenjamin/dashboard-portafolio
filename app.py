@@ -475,11 +475,12 @@ modo = st.sidebar.radio(
 meses = selector_horizonte("port")
 periodo = periodo_descarga(meses)
 
-# Efectivo disponible para invertir (se ingresa a mano; se conserva en la sesión).
-efectivo = st.sidebar.number_input(
-    "💵 Efectivo disponible para invertir ($)", min_value=0.0, step=100.0,
+# Efectivo inicial en mano; el registro de operaciones lo ajusta (compras/ventas).
+efectivo_inicial = st.sidebar.number_input(
+    "💵 Efectivo inicial ($)", min_value=0.0, step=100.0,
     value=float(st.session_state.get("efectivo", 0.0)), key="efectivo",
-    help="Dinero en mano listo para comprar acciones.")
+    help="Dinero de partida. Tus compras lo restan y tus ventas lo suman "
+         "(según el registro de operaciones).")
 
 # Selector de fuente de datos (etiquetas en la constante global _ETIQUETAS_FUENTE).
 fuente_datos = st.sidebar.selectbox(
@@ -629,6 +630,68 @@ def obtener_cartera() -> pd.DataFrame:
     return _editor_mi_cartera()  # "Mi cartera (ingreso manual)"
 
 
+def seccion_operaciones(usuario: str) -> float:
+    """
+    Diario de compras/ventas. Cada COMPRA resta efectivo y cada VENTA lo suma.
+    Devuelve el impacto neto en el efectivo (ventas − compras).
+    """
+    st.subheader("📒 Registro de operaciones")
+    st.caption("Anota cada compra y venta que hagas. **Comprar resta** efectivo y "
+               "**vender suma**. Usa ➕ para añadir filas; guarda en la nube para conservarlo.")
+    cols_op = ["Fecha", "Tipo", "Ticker", "Cantidad", "Precio"]
+
+    if "operaciones_df" not in st.session_state:
+        st.session_state["operaciones_df"] = pd.DataFrame(columns=cols_op)
+
+    editado = st.data_editor(
+        st.session_state["operaciones_df"], num_rows="dynamic",
+        key="operaciones_editor", hide_index=True, use_container_width=True,
+        column_config={
+            "Fecha": st.column_config.TextColumn("Fecha", help="Ej: 2026-08-06"),
+            "Tipo": st.column_config.SelectboxColumn("Tipo", options=["Compra", "Venta"]),
+            "Ticker": st.column_config.TextColumn("Ticker", help="Ej: WMT"),
+            "Cantidad": st.column_config.NumberColumn("Nº acciones", min_value=0.0, format="%.4f"),
+            "Precio": st.column_config.NumberColumn("Precio ($)", min_value=0.0, format="$%.2f"),
+        })
+
+    op = editado.copy()
+    op["Tipo"] = op["Tipo"].astype(str).str.strip().str.capitalize()
+    op["Ticker"] = op["Ticker"].astype(str).str.strip().str.upper()
+    op["Cantidad"] = pd.to_numeric(op["Cantidad"], errors="coerce").fillna(0.0)
+    op["Precio"] = pd.to_numeric(op["Precio"], errors="coerce").fillna(0.0)
+    op = op[~op["Ticker"].isin(["", "NAN", "NONE"])]
+    op["Monto"] = op["Cantidad"] * op["Precio"]
+
+    total_compras = op.loc[op["Tipo"] == "Compra", "Monto"].sum()
+    total_ventas = op.loc[op["Tipo"] == "Venta", "Monto"].sum()
+    neto = float(total_ventas - total_compras)
+
+    m1, m2, m3 = st.columns(3)
+    m1.metric("🔴 Invertido en compras", f"${total_compras:,.2f}")
+    m2.metric("🟢 Recibido en ventas", f"${total_ventas:,.2f}")
+    m3.metric("💵 Impacto neto en efectivo", f"{neto:+,.2f} $")
+
+    if storage.configurado():
+        oc1, oc2 = st.columns(2)
+        if oc1.button("💾 Guardar operaciones en la nube", key="guardar_op",
+                      use_container_width=True):
+            with st.spinner("Guardando en Google Sheets…"):
+                ok, msg = storage.guardar(usuario, "operaciones", cols_op, op[cols_op])
+            (st.success if ok else st.error)(msg)
+        if oc2.button("☁️ Cargar operaciones guardadas", key="cargar_op",
+                      use_container_width=True):
+            with st.spinner("Cargando desde Google Sheets…"):
+                df_nube, _ = storage.cargar(usuario, "operaciones", cols_op)
+            if not df_nube.empty:
+                st.session_state["operaciones_df"] = df_nube
+                st.session_state.pop("operaciones_editor", None)
+                st.rerun()
+            else:
+                st.info("Aún no tienes operaciones guardadas para tu usuario.")
+
+    return neto
+
+
 # Estado de la sesión para no reenviar la misma alerta varias veces por recarga.
 if "notif_enviada_para" not in st.session_state:
     st.session_state.notif_enviada_para = set()
@@ -681,6 +744,16 @@ if modo != "Mi cartera (ingreso manual)":
     mapa_venta = dict(zip(objetivos_editados["Ticker"], objetivos_editados["ObjetivoVenta"]))
     portafolio["ObjetivoCompra"] = portafolio["Ticker"].map(mapa_compra).fillna(0.0)
     portafolio["ObjetivoVenta"] = portafolio["Ticker"].map(mapa_venta).fillna(0.0)
+
+# ---- 5a-bis. Registro de operaciones (solo en modo "Mi cartera") ----------
+impacto_op = 0.0
+if modo == "Mi cartera (ingreso manual)":
+    st.divider()
+    impacto_op = seccion_operaciones(st.session_state.get("usuario", ""))
+# Efectivo disponible = efectivo inicial ajustado por compras/ventas registradas.
+efectivo = efectivo_inicial + impacto_op
+
+st.divider()
 
 # Toggle de notificaciones (email y/o Telegram, según lo que esté configurado)
 enviar_notificacion = False
@@ -751,7 +824,8 @@ patrimonio = valor_num + efectivo
 
 c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric("💰 Valor del portafolio", f"${valor_total:,.2f}" if tiene_posiciones else "—")
-c2.metric("💵 Efectivo disponible", f"${efectivo:,.2f}")
+c2.metric("💵 Efectivo disponible", f"${efectivo:,.2f}",
+          help="Efectivo inicial ajustado por tus compras y ventas registradas.")
 c3.metric("🏦 Patrimonio total", f"${patrimonio:,.2f}",
           help="Valor del portafolio + efectivo disponible.")
 c4.metric("📈 Rendimiento global", f"${rend_abs:,.2f}" if tiene_posiciones else "—",
