@@ -360,3 +360,117 @@ def evaluar_alerta(
         })
 
     return alertas
+
+
+# ---------------------------------------------------------------------------
+# 5. ANÁLISIS POR RANGO (máx/mín del período, zonas y puntajes 0-100)
+# ---------------------------------------------------------------------------
+def analizar_rango(df: pd.DataFrame, meses: int = 12) -> dict:
+    """
+    Analiza el precio actual frente al máximo/mínimo de los últimos `meses`,
+    define zonas de compra/venta y calcula puntajes 0-100 de compra y de venta.
+
+    El puntaje combina: posición en el rango (40%), RSI (25%), MACD (20%) y
+    Bandas de Bollinger (15%).
+    """
+    if df.empty:
+        return {}
+
+    corte = df.index.max() - pd.Timedelta(days=int(round(meses * 30.44)))
+    ventana = df[df.index >= corte]
+    if len(ventana) < 5:
+        ventana = df
+
+    cierre = ventana["Close"]
+    precio = float(df["Close"].iloc[-1])
+    maximo, minimo = float(cierre.max()), float(cierre.min())
+    rango = maximo - minimo
+    pos = (precio - minimo) / rango * 100 if rango > 0 else 50.0
+    dist_max = (maximo - precio) / precio * 100 if precio > 0 else 0.0
+    dist_min = (precio - minimo) / precio * 100 if precio > 0 else 0.0
+    zona_compra = (minimo, minimo + 0.25 * rango)
+    zona_venta = (maximo - 0.25 * rango, maximo)
+
+    ult = df.iloc[-1]
+    rsi = ult.get("RSI", float("nan"))
+    macd, sig = ult.get("MACD", float("nan")), ult.get("MACD_signal", float("nan"))
+    bb_sup = ult.get("BB_sup", float("nan"))
+    bb_med = ult.get("BB_med", float("nan"))
+    bb_inf = ult.get("BB_inf", float("nan"))
+
+    def clamp(x: float) -> float:
+        return max(0.0, min(1.0, x))
+
+    # --- Puntaje de COMPRA (señales alcistas, 0..1 cada una) ---
+    s_rango_c = clamp((100 - pos) / 100)
+    s_rsi_c = clamp((70 - rsi) / 40) if pd.notna(rsi) else 0.5
+    s_macd_c = 1.0 if (pd.notna(macd) and pd.notna(sig) and macd > sig) else 0.0
+    if pd.notna(bb_inf) and precio <= bb_inf:
+        s_boll_c = 1.0
+    elif pd.notna(bb_med) and precio < bb_med:
+        s_boll_c = 0.5
+    else:
+        s_boll_c = 0.0
+    puntaje_compra = round(100 * (0.40 * s_rango_c + 0.25 * s_rsi_c
+                                  + 0.20 * s_macd_c + 0.15 * s_boll_c))
+
+    # --- Puntaje de VENTA (señales bajistas) ---
+    s_rango_v = clamp(pos / 100)
+    s_rsi_v = clamp((rsi - 30) / 40) if pd.notna(rsi) else 0.5
+    s_macd_v = 1.0 if (pd.notna(macd) and pd.notna(sig) and macd < sig) else 0.0
+    if pd.notna(bb_sup) and precio >= bb_sup:
+        s_boll_v = 1.0
+    elif pd.notna(bb_med) and precio > bb_med:
+        s_boll_v = 0.5
+    else:
+        s_boll_v = 0.0
+    puntaje_venta = round(100 * (0.40 * s_rango_v + 0.25 * s_rsi_v
+                                 + 0.20 * s_macd_v + 0.15 * s_boll_v))
+
+    return {
+        "meses": meses, "precio": precio, "max": maximo, "min": minimo,
+        "posicion_pct": pos, "dist_max_pct": dist_max, "dist_min_pct": dist_min,
+        "zona_compra": zona_compra, "zona_venta": zona_venta,
+        "puntaje_compra": int(puntaje_compra), "puntaje_venta": int(puntaje_venta),
+    }
+
+
+def explicar_rango(r: dict) -> str:
+    """Frase explicativa del análisis de rango (por qué comprar/vender)."""
+    if not r:
+        return ""
+    partes = [
+        f"En {r['meses']} meses oscila entre ${r['min']:,.2f} (mín) y "
+        f"${r['max']:,.2f} (máx); ahora está en el {r['posicion_pct']:.0f}% del rango."
+    ]
+    if r["posicion_pct"] <= 25:
+        partes.append(f"Cerca del mínimo → zona de COMPRA "
+                      f"(${r['zona_compra'][0]:,.2f}–${r['zona_compra'][1]:,.2f}).")
+    elif r["posicion_pct"] >= 75:
+        partes.append(f"Cerca del máximo → zona de VENTA "
+                      f"(${r['zona_venta'][0]:,.2f}–${r['zona_venta'][1]:,.2f}).")
+    else:
+        partes.append("En la zona media del rango.")
+    return " ".join(partes)
+
+
+def evaluar_alerta_rango(ticker: str, r: dict, umbral_pct: float = 5.0) -> list[dict]:
+    """Alertas cuando el precio está cerca del máximo o mínimo del período."""
+    if not r:
+        return []
+    alertas: list[dict] = []
+    if r["dist_min_pct"] <= umbral_pct or r["posicion_pct"] <= 15:
+        alertas.append({
+            "ticker": ticker, "tipo": "COMPRA",
+            "precio_actual": r["precio"], "objetivo": r["min"],
+            "mensaje": (f"🟢 {ticker}: ${r['precio']:,.2f} cerca del MÍNIMO de "
+                        f"{r['meses']}m (${r['min']:,.2f}). Zona interesante de COMPRA."),
+        })
+    if r["dist_max_pct"] <= umbral_pct or r["posicion_pct"] >= 85:
+        alertas.append({
+            "ticker": ticker, "tipo": "VENTA",
+            "precio_actual": r["precio"], "objetivo": r["max"],
+            "mensaje": (f"🔴 {ticker}: ${r['precio']:,.2f} cerca del MÁXIMO de "
+                        f"{r['meses']}m (${r['max']:,.2f}). Zona interesante de VENTA."),
+        })
+    return alertas

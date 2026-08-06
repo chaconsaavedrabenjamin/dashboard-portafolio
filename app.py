@@ -111,8 +111,10 @@ def obtener_info_fundamental(ticker: str) -> dict:
 # ---------------------------------------------------------------------------
 def construir_grafico(df: pd.DataFrame, ticker: str,
                       objetivo_compra: float | None = None,
-                      objetivo_venta: float | None = None) -> go.Figure:
-    """Velas + SMA + Bollinger, MACD y RSI, con líneas de objetivo opcionales."""
+                      objetivo_venta: float | None = None,
+                      zona_compra: tuple | None = None,
+                      zona_venta: tuple | None = None) -> go.Figure:
+    """Velas + SMA + Bollinger, MACD y RSI, con objetivos y zonas opcionales."""
     fig = make_subplots(
         rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.04,
         row_heights=[0.6, 0.2, 0.2],
@@ -133,6 +135,14 @@ def construir_grafico(df: pd.DataFrame, ticker: str,
     fig.add_trace(go.Scatter(x=df.index, y=df["BB_inf"], name="Bollinger inf.",
                              line=dict(color="#7e57c2", width=0.8, dash="dot"),
                              fill="tonexty", fillcolor="rgba(126,87,194,0.08)"), row=1, col=1)
+
+    # Zonas de compra (verde) y venta (rojo) sombreadas en el panel de precio
+    if zona_compra:
+        fig.add_hrect(y0=zona_compra[0], y1=zona_compra[1], fillcolor="#26a69a",
+                      opacity=0.10, line_width=0, row=1, col=1)
+    if zona_venta:
+        fig.add_hrect(y0=zona_venta[0], y1=zona_venta[1], fillcolor="#ef5350",
+                      opacity=0.10, line_width=0, row=1, col=1)
 
     # Líneas horizontales de objetivos de precio (si están definidas)
     if objetivo_compra and objetivo_compra > 0:
@@ -186,14 +196,36 @@ def grafico_distribucion(tabla: pd.DataFrame) -> go.Figure | None:
     return fig
 
 
+def periodo_descarga(meses: int) -> str:
+    """Período a descargar para cubrir `meses` de análisis + margen para SMA200."""
+    dias = meses * 31 + 320
+    if dias <= 730:
+        return "2y"
+    if dias <= 1095:
+        return "3y"
+    return "5y"
+
+
+def selector_horizonte(prefijo: str) -> int:
+    """Control de horizonte (6m / 12m / personalizado). Devuelve meses."""
+    opciones = {"6 meses": 6, "12 meses": 12, "Personalizado": None}
+    sel = st.sidebar.radio("🗓️ Horizonte de análisis", list(opciones), index=1,
+                           key=f"{prefijo}_horizonte",
+                           help="Compara el precio frente a máx/mín de este período.")
+    if sel == "Personalizado":
+        return st.sidebar.slider("Meses a analizar", 3, 60, 12, key=f"{prefijo}_meses")
+    return opciones[sel]
+
+
 # ---------------------------------------------------------------------------
 # 3b. ANÁLISIS DE UNA LISTA DE TICKERS (reutilizado por ambas secciones)
 # ---------------------------------------------------------------------------
-def analizar_lista(df: pd.DataFrame, periodo: str, fuente: str,
+def analizar_lista(df: pd.DataFrame, periodo: str, fuente: str, meses: int = 12,
                    con_progreso: bool = True):
     """
     Descarga y analiza una lista de posiciones. Espera columnas:
     Ticker, Cantidad, PrecioMedio, ObjetivoCompra, ObjetivoVenta.
+    `meses` fija el horizonte del análisis de rango (máx/mín, zonas, puntajes).
     Devuelve (tabla, historicos, alertas, fuentes).
     """
     resultados, historicos, alertas, fuentes = [], {}, [], set()
@@ -212,7 +244,9 @@ def analizar_lista(df: pd.DataFrame, periodo: str, fuente: str,
         if df_hist.empty or len(df_hist) < 30:
             resultados.append({
                 "Ticker": ticker, "Veredicto": "SIN DATOS", "Score": np.nan,
+                "Compra/100": np.nan, "Venta/100": np.nan,
                 "Precio Actual": np.nan, "RSI": np.nan,
+                "Máx período": np.nan, "Mín período": np.nan, "Pos. rango %": np.nan,
                 "Cantidad": fila.Cantidad, "Precio Medio": fila.PrecioMedio,
                 "Valor Actual": np.nan, "G/P $": np.nan, "P&L %": np.nan,
                 "Obj. Compra": fila.ObjetivoCompra, "Obj. Venta": fila.ObjetivoVenta,
@@ -223,6 +257,7 @@ def analizar_lista(df: pd.DataFrame, periodo: str, fuente: str,
         df_ind = analysis.enriquecer_con_indicadores(df_hist)
         historicos[ticker] = df_ind
         an = analysis.analizar_accion(df_ind)
+        rango = analysis.analizar_rango(df_ind, meses)
 
         precio_actual = an["precio"]
         tiene_pos = fila.PrecioMedio > 0 and fila.Cantidad > 0
@@ -231,16 +266,24 @@ def analizar_lista(df: pd.DataFrame, periodo: str, fuente: str,
         pnl_pct = ((precio_actual - fila.PrecioMedio) / fila.PrecioMedio * 100
                    if tiene_pos else np.nan)
 
+        # Alertas por objetivo de precio + alertas por cercanía a máx/mín del período
         alertas.extend(analysis.evaluar_alerta(
             ticker, precio_actual, fila.ObjetivoCompra, fila.ObjetivoVenta))
+        alertas.extend(analysis.evaluar_alerta_rango(ticker, rango))
+
+        justificacion = (an["justificacion"] + " " + analysis.explicar_rango(rango)).strip()
 
         resultados.append({
             "Ticker": ticker, "Veredicto": an["veredicto"], "Score": an["puntuacion"],
+            "Compra/100": rango.get("puntaje_compra", np.nan),
+            "Venta/100": rango.get("puntaje_venta", np.nan),
             "Precio Actual": precio_actual, "RSI": an["rsi"],
+            "Máx período": rango.get("max", np.nan), "Mín período": rango.get("min", np.nan),
+            "Pos. rango %": rango.get("posicion_pct", np.nan),
             "Cantidad": fila.Cantidad, "Precio Medio": fila.PrecioMedio,
             "Valor Actual": valor_actual, "G/P $": pnl_abs, "P&L %": pnl_pct,
             "Obj. Compra": fila.ObjetivoCompra, "Obj. Venta": fila.ObjetivoVenta,
-            "Justificación": an["justificacion"],
+            "Justificación": justificacion,
         })
 
     if barra:
@@ -257,9 +300,8 @@ def pagina_proyecciones() -> None:
                "interesan, con los mismos 4 criterios técnicos del análisis.")
 
     st.sidebar.subheader("⚙️ Ajustes de Proyecciones")
-    periodo = st.sidebar.select_slider(
-        "Histórico a analizar:", options=["1y", "2y", "3y", "5y"], value="2y",
-        key="proy_periodo")
+    meses = selector_horizonte("proy")
+    periodo = periodo_descarga(meses)
     fuente = st.sidebar.selectbox(
         "Fuente de datos:", options=list(_ETIQUETAS_FUENTE.keys()),
         format_func=lambda k: _ETIQUETAS_FUENTE[k], index=0, key="proy_fuente")
@@ -282,27 +324,41 @@ def pagina_proyecciones() -> None:
             else:
                 df = pd.DataFrame({"Ticker": tickers, "Cantidad": 0.0, "PrecioMedio": 0.0,
                                    "ObjetivoCompra": 0.0, "ObjetivoVenta": 0.0})
-                tabla, _, _, fuentes = analizar_lista(df, periodo, fuente)
+                tabla, _, _, fuentes = analizar_lista(df, periodo, fuente, meses)
                 if fuentes:
-                    st.caption(f"📡 Datos obtenidos de: **{', '.join(sorted(fuentes))}**")
-                validos = tabla[tabla["Veredicto"] != "SIN DATOS"].sort_values(
-                    "Score", ascending=False)
-                comprar = validos[validos["Veredicto"] == "COMPRAR"]
-                if comprar.empty:
-                    st.warning("Ninguna acción de la lista sale como COMPRAR hoy. "
-                               "Abajo tienes el ranking por fuerza de señal.")
-                else:
-                    st.success(f"✅ {len(comprar)} oportunidad(es) de compra hoy: "
-                               f"{', '.join(comprar['Ticker'])}.")
-                cols = ["Ticker", "Veredicto", "Score", "Precio Actual", "RSI", "Justificación"]
-                st.dataframe(
-                    validos[cols].style
-                    .map(estilo_veredicto, subset=["Veredicto"])
-                    .format({"Precio Actual": "${:,.2f}", "RSI": "{:.0f}",
-                             "Score": "{:+.0f}"}, na_rep="—"),
-                    use_container_width=True, hide_index=True)
-                st.caption("Score = suma de los 4 criterios (+ alcista / − bajista). "
-                           "≥ +2 → COMPRAR · ≤ −2 → VENDER.")
+                    st.caption(f"📡 Datos de **{', '.join(sorted(fuentes))}** · "
+                               f"horizonte **{meses} meses**")
+                validos = tabla[tabla["Veredicto"] != "SIN DATOS"]
+
+                col_a, col_b = st.columns(2)
+                with col_a:
+                    st.markdown("#### 🟢 Mejores para COMPRAR")
+                    top_c = validos.sort_values("Compra/100", ascending=False).head(10)
+                    st.dataframe(
+                        top_c[["Ticker", "Compra/100", "Precio Actual", "Veredicto"]].style
+                        .map(estilo_veredicto, subset=["Veredicto"])
+                        .format({"Compra/100": "{:.0f}", "Precio Actual": "${:,.2f}"}, na_rep="—"),
+                        use_container_width=True, hide_index=True)
+                with col_b:
+                    st.markdown("#### 🔴 Mejores para VENDER")
+                    top_v = validos.sort_values("Venta/100", ascending=False).head(10)
+                    st.dataframe(
+                        top_v[["Ticker", "Venta/100", "Precio Actual", "Veredicto"]].style
+                        .map(estilo_veredicto, subset=["Veredicto"])
+                        .format({"Venta/100": "{:.0f}", "Precio Actual": "${:,.2f}"}, na_rep="—"),
+                        use_container_width=True, hide_index=True)
+
+                with st.expander("🔍 Ver análisis completo de todas"):
+                    cols = ["Ticker", "Compra/100", "Venta/100", "Precio Actual",
+                            "Máx período", "Mín período", "Justificación"]
+                    st.dataframe(
+                        validos[cols].style.format({
+                            "Compra/100": "{:.0f}", "Venta/100": "{:.0f}",
+                            "Precio Actual": "${:,.2f}", "Máx período": "${:,.2f}",
+                            "Mín período": "${:,.2f}"}, na_rep="—"),
+                        use_container_width=True, hide_index=True)
+                st.caption("Puntajes 0-100: posición en el rango (40%) + RSI (25%) + "
+                           "MACD (20%) + Bollinger (15%).")
 
     # ---------------- Mi seguimiento (watchlist) ----------------
     with tab_seg:
@@ -360,14 +416,16 @@ def pagina_proyecciones() -> None:
                 "Ticker": edf["Ticker"].values, "Cantidad": 0.0, "PrecioMedio": 0.0,
                 "ObjetivoCompra": edf["ObjetivoCompra"].values, "ObjetivoVenta": 0.0,
             })
-            tabla, _, _, fuentes = analizar_lista(df, periodo, fuente)
+            tabla, _, _, fuentes = analizar_lista(df, periodo, fuente, meses)
             if fuentes:
-                st.caption(f"📡 Datos obtenidos de: **{', '.join(sorted(fuentes))}**")
+                st.caption(f"📡 Datos de **{', '.join(sorted(fuentes))}** · "
+                           f"horizonte **{meses} meses**")
 
             def estado_compra(row: pd.Series) -> str:
                 if row["Veredicto"] == "SIN DATOS":
                     return "—"
-                if row["Veredicto"] == "COMPRAR":
+                if row["Veredicto"] == "COMPRAR" or (pd.notna(row["Compra/100"])
+                                                     and row["Compra/100"] >= 70):
                     return "✅ ¡Comprar ya!"
                 if (row["Obj. Compra"] > 0 and pd.notna(row["Precio Actual"])
                         and row["Precio Actual"] <= row["Obj. Compra"]):
@@ -375,13 +433,12 @@ def pagina_proyecciones() -> None:
                 return "⏳ Esperar"
 
             tabla["¿Comprar?"] = tabla.apply(estado_compra, axis=1)
-            cols = ["Ticker", "¿Comprar?", "Veredicto", "Precio Actual",
-                    "Obj. Compra", "RSI", "Justificación"]
+            cols = ["Ticker", "¿Comprar?", "Compra/100", "Venta/100", "Precio Actual",
+                    "Obj. Compra", "Justificación"]
             st.dataframe(
                 tabla[cols].style
-                .map(estilo_veredicto, subset=["Veredicto"])
-                .format({"Precio Actual": "${:,.2f}", "Obj. Compra": "${:,.2f}",
-                         "RSI": "{:.0f}"}, na_rep="—"),
+                .format({"Compra/100": "{:.0f}", "Venta/100": "{:.0f}",
+                         "Precio Actual": "${:,.2f}", "Obj. Compra": "${:,.2f}"}, na_rep="—"),
                 use_container_width=True, hide_index=True)
 
             listos = tabla[tabla["¿Comprar?"].str.startswith("✅")]
@@ -415,10 +472,14 @@ modo = st.sidebar.radio(
     help="'Mi cartera' te deja escribir tus acciones, cantidad y precio de compra "
          "para ver ganancia/pérdida y recomendación de venta, todo dentro de la app.",
 )
-periodo = st.sidebar.select_slider(
-    "Histórico a descargar:", options=["1y", "2y", "3y", "5y"], value="2y",
-    help="Se necesitan ~200 sesiones para calcular la SMA 200.",
-)
+meses = selector_horizonte("port")
+periodo = periodo_descarga(meses)
+
+# Efectivo disponible para invertir (se ingresa a mano; se conserva en la sesión).
+efectivo = st.sidebar.number_input(
+    "💵 Efectivo disponible para invertir ($)", min_value=0.0, step=100.0,
+    value=float(st.session_state.get("efectivo", 0.0)), key="efectivo",
+    help="Dinero en mano listo para comprar acciones.")
 
 # Selector de fuente de datos (etiquetas en la constante global _ETIQUETAS_FUENTE).
 fuente_datos = st.sidebar.selectbox(
@@ -644,7 +705,7 @@ st.divider()
 
 # ---- 5b. Descarga de datos y análisis (función reutilizable) --------------
 tabla, historicos, alertas_disparadas, fuentes_usadas = analizar_lista(
-    portafolio, periodo, fuente_datos)
+    portafolio, periodo, fuente_datos, meses)
 
 # Indicamos de qué fuente(s) salieron los datos (útil cuando Yahoo falla).
 if fuentes_usadas:
@@ -682,24 +743,22 @@ if alertas_disparadas:
 # ---- 5d. Tarjetas resumen -------------------------------------------------
 tiene_posiciones = (portafolio["Cantidad"] > 0).any()
 valor_total = tabla["Valor Actual"].sum(skipna=True)
+valor_num = valor_total if pd.notna(valor_total) else 0.0
 coste_total = (portafolio["Cantidad"] * portafolio["PrecioMedio"]).sum()
 rend_abs = valor_total - coste_total
 rend_pct = (rend_abs / coste_total * 100) if coste_total > 0 else np.nan
+patrimonio = valor_num + efectivo
 
-c1, c2, c3, c4 = st.columns(4)
-if tiene_posiciones:
-    c1.metric("💰 Valor total del portafolio", f"${valor_total:,.2f}")
-    c2.metric("🧾 Coste total (invertido)", f"${coste_total:,.2f}")
-    c3.metric("📈 Rendimiento global", f"${rend_abs:,.2f}",
-              f"{rend_pct:+.2f}%" if pd.notna(rend_pct) else None)
-else:
-    c1.metric("🔎 Tickers analizados", f"{len(tabla)}")
-    c2.metric("💰 Valor total del portafolio", "—", help="Sube un CSV con posiciones.")
-    c3.metric("📈 Rendimiento global", "—", help="Sin cantidades ni precios de compra.")
-
+c1, c2, c3, c4, c5 = st.columns(5)
+c1.metric("💰 Valor del portafolio", f"${valor_total:,.2f}" if tiene_posiciones else "—")
+c2.metric("💵 Efectivo disponible", f"${efectivo:,.2f}")
+c3.metric("🏦 Patrimonio total", f"${patrimonio:,.2f}",
+          help="Valor del portafolio + efectivo disponible.")
+c4.metric("📈 Rendimiento global", f"${rend_abs:,.2f}" if tiene_posiciones else "—",
+          f"{rend_pct:+.2f}%" if pd.notna(rend_pct) else None)
 n_compra = (tabla["Veredicto"] == "COMPRAR").sum()
 n_venta = (tabla["Veredicto"] == "VENDER").sum()
-c4.metric("🚦 Señales técnicas", f"{n_compra} compra / {n_venta} venta")
+c5.metric("🚦 Señales", f"{n_compra} compra / {n_venta} venta")
 
 st.divider()
 
@@ -718,15 +777,16 @@ if tiene_posiciones:
 st.subheader("🚦 Recomendaciones por acción")
 
 
-cols_mostrar = ["Ticker", "Veredicto", "Precio Actual", "RSI", "Cantidad",
-                "Precio Medio", "Valor Actual", "G/P $", "P&L %", "Obj. Compra",
-                "Obj. Venta", "Justificación"]
+cols_mostrar = ["Ticker", "Veredicto", "Compra/100", "Venta/100", "Precio Actual",
+                "RSI", "Cantidad", "Precio Medio", "Valor Actual", "G/P $", "P&L %",
+                "Obj. Compra", "Obj. Venta", "Justificación"]
 
 tabla_estilizada = (
     tabla[cols_mostrar].style
     .map(estilo_veredicto, subset=["Veredicto"])
     .map(estilo_gp, subset=["G/P $", "P&L %"])
     .format({
+        "Compra/100": "{:.0f}", "Venta/100": "{:.0f}",
         "Precio Actual": "${:,.2f}", "RSI": "{:.0f}", "Cantidad": "{:,.0f}",
         "Precio Medio": "${:,.2f}", "Valor Actual": "${:,.2f}",
         "G/P $": "{:+,.2f}", "P&L %": "{:+.2f}%",
@@ -735,8 +795,9 @@ tabla_estilizada = (
 )
 st.dataframe(tabla_estilizada, use_container_width=True, hide_index=True)
 st.caption(
-    "Veredicto por sistema de puntos sobre 4 criterios (RSI, cruce SMA50/200, "
-    "MACD y Bollinger): ≥ +2 → COMPRAR · ≤ −2 → VENDER · resto → MANTENER."
+    f"Puntajes 0-100 (horizonte {meses} meses): Compra alto = cerca de mínimos + "
+    "señales alcistas; Venta alto = cerca de máximos + señales bajistas. "
+    "El veredicto usa el sistema de 4 criterios (≥ +2 → COMPRAR · ≤ −2 → VENDER)."
 )
 st.divider()
 
@@ -762,6 +823,20 @@ else:
                   f"{fila_sel['P&L %']:+.2f}%")
         p4.metric("Valor de la posición", f"${fila_sel['Valor Actual']:,.2f}")
 
+    # Puntajes 0-100, máx/mín y zonas del horizonte seleccionado
+    r_sel = analysis.analizar_rango(historicos[ticker_sel], meses)
+    if r_sel:
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("🟢 Puntaje COMPRA", f"{r_sel['puntaje_compra']}/100")
+        s2.metric("🔴 Puntaje VENTA", f"{r_sel['puntaje_venta']}/100")
+        s3.metric(f"Máx {meses}m", f"${r_sel['max']:,.2f}",
+                  f"-{r_sel['dist_max_pct']:.1f}% hasta ahí", delta_color="off")
+        s4.metric(f"Mín {meses}m", f"${r_sel['min']:,.2f}",
+                  f"+{r_sel['dist_min_pct']:.1f}% desde ahí", delta_color="off")
+        st.caption(
+            f"🟢 **Zona de compra:** ${r_sel['zona_compra'][0]:,.2f} – ${r_sel['zona_compra'][1]:,.2f}"
+            f"   ·   🔴 **Zona de venta:** ${r_sel['zona_venta'][0]:,.2f} – ${r_sel['zona_venta'][1]:,.2f}")
+
     d1, d2, d3 = st.columns([1, 1, 2])
     color = COLOR_VEREDICTO.get(fila_sel["Veredicto"], "#78909c")
     d1.markdown(
@@ -773,7 +848,9 @@ else:
 
     fig = construir_grafico(
         historicos[ticker_sel], ticker_sel,
-        objetivo_compra=fila_sel["Obj. Compra"], objetivo_venta=fila_sel["Obj. Venta"])
+        objetivo_compra=fila_sel["Obj. Compra"], objetivo_venta=fila_sel["Obj. Venta"],
+        zona_compra=r_sel.get("zona_compra") if r_sel else None,
+        zona_venta=r_sel.get("zona_venta") if r_sel else None)
     st.plotly_chart(fig, use_container_width=True)
 
 
