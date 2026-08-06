@@ -42,20 +42,43 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-        .stMetric {
-            background-color: #1c1f26;
-            border: 1px solid #2b2f3a;
-            border-radius: 12px;
-            padding: 16px 18px;
+        /* Contenedor principal más estrecho y aireado */
+        .block-container { padding-top: 2.5rem; max-width: 1180px; }
+
+        /* Tipografía sobria */
+        h1 { font-weight: 600; letter-spacing: -0.02em; font-size: 1.7rem; }
+        h2, h3 { font-weight: 600; letter-spacing: -0.01em; color: #eceef1; }
+
+        /* Tarjetas de métricas discretas */
+        [data-testid="stMetric"] {
+            background-color: #171a21;
+            border: 1px solid #232733;
+            border-radius: 8px;
+            padding: 14px 16px;
         }
-        .block-container { padding-top: 2rem; }
-        h1, h2, h3 { color: #fafafa; }
+        [data-testid="stMetricLabel"] p {
+            font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase;
+            color: #8b93a1; font-weight: 500;
+        }
+        [data-testid="stMetricValue"] { font-size: 1.5rem; font-weight: 600; }
+
+        /* Separadores y barra lateral */
+        hr { border-color: #232733; margin: 0.8rem 0; }
+        [data-testid="stSidebar"] { border-right: 1px solid #232733; }
+        [data-testid="stSidebar"] h2 {
+            font-size: 0.74rem; letter-spacing: 0.08em; text-transform: uppercase;
+            color: #7d8493; font-weight: 600; margin-bottom: 0.2rem;
+        }
+
+        /* Botones planos y formales */
+        .stButton button { border-radius: 6px; font-weight: 500; }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-COLOR_VEREDICTO = {"COMPRAR": "#26a69a", "MANTENER": "#f6c744", "VENDER": "#ef5350"}
+# Colores semánticos sobrios (verde/ámbar/rojo apagados).
+COLOR_VEREDICTO = {"COMPRAR": "#4f9d84", "MANTENER": "#c2a24a", "VENDER": "#c56b6b"}
 
 # Etiquetas del selector de fuente de datos (compartidas por las dos secciones).
 _ETIQUETAS_FUENTE = {
@@ -209,7 +232,7 @@ def periodo_descarga(meses: int) -> str:
 def selector_horizonte(prefijo: str) -> int:
     """Control de horizonte (6m / 12m / personalizado). Devuelve meses."""
     opciones = {"6 meses": 6, "12 meses": 12, "Personalizado": None}
-    sel = st.sidebar.radio("🗓️ Horizonte de análisis", list(opciones), index=1,
+    sel = st.sidebar.radio("Horizonte de análisis", list(opciones), index=1,
                            key=f"{prefijo}_horizonte",
                            help="Compara el precio frente a máx/mín de este período.")
     if sel == "Personalizado":
@@ -295,18 +318,18 @@ def analizar_lista(df: pd.DataFrame, periodo: str, fuente: str, meses: int = 12,
 # 3c. PÁGINA "PROYECCIONES": descubrir oportunidades + seguimiento (watchlist)
 # ---------------------------------------------------------------------------
 def pagina_proyecciones() -> None:
-    st.title("🔭 Proyecciones")
+    st.title("Proyecciones")
     st.caption("Descubre acciones interesantes para comprar y monitorea las que te "
-               "interesan, con los mismos 4 criterios técnicos del análisis.")
+               "interesan, con los mismos criterios técnicos del análisis.")
 
-    st.sidebar.subheader("⚙️ Ajustes de Proyecciones")
+    st.sidebar.header("Análisis")
     meses = selector_horizonte("proy")
     periodo = periodo_descarga(meses)
     fuente = st.sidebar.selectbox(
-        "Fuente de datos:", options=list(_ETIQUETAS_FUENTE.keys()),
+        "Fuente de datos", options=list(_ETIQUETAS_FUENTE.keys()),
         format_func=lambda k: _ETIQUETAS_FUENTE[k], index=0, key="proy_fuente")
 
-    tab_desc, tab_seg = st.tabs(["🔭 Descubrir oportunidades", "👁️ Mi seguimiento"])
+    tab_desc, tab_seg = st.tabs(["Descubrir oportunidades", "Mi seguimiento"])
 
     # ---------------- Descubrir oportunidades ----------------
     with tab_desc:
@@ -318,7 +341,7 @@ def pagina_proyecciones() -> None:
             help="Edita la lista con las acciones que quieras vigilar.")
         tickers = [t.strip().upper() for t in texto.split(",") if t.strip()]
 
-        if st.button("🔎 Escanear ahora", key="btn_escanear", type="primary"):
+        if st.button("Escanear ahora", key="btn_escanear", type="primary"):
             if not tickers:
                 st.info("Escribe al menos una acción para escanear.")
             else:
@@ -326,13 +349,13 @@ def pagina_proyecciones() -> None:
                                    "ObjetivoCompra": 0.0, "ObjetivoVenta": 0.0})
                 tabla, _, _, fuentes = analizar_lista(df, periodo, fuente, meses)
                 if fuentes:
-                    st.caption(f"📡 Datos de **{', '.join(sorted(fuentes))}** · "
-                               f"horizonte **{meses} meses**")
+                    st.caption(f"Fuente: {', '.join(sorted(fuentes))} · "
+                               f"horizonte {meses} meses")
                 validos = tabla[tabla["Veredicto"] != "SIN DATOS"]
 
                 col_a, col_b = st.columns(2)
                 with col_a:
-                    st.markdown("#### 🟢 Mejores para COMPRAR")
+                    st.markdown("#### Mejores para comprar")
                     top_c = validos.sort_values("Compra/100", ascending=False).head(10)
                     st.dataframe(
                         top_c[["Ticker", "Compra/100", "Precio Actual", "Veredicto"]].style
@@ -340,7 +363,7 @@ def pagina_proyecciones() -> None:
                         .format({"Compra/100": "{:.0f}", "Precio Actual": "${:,.2f}"}, na_rep="—"),
                         use_container_width=True, hide_index=True)
                 with col_b:
-                    st.markdown("#### 🔴 Mejores para VENDER")
+                    st.markdown("#### Mejores para vender")
                     top_v = validos.sort_values("Venta/100", ascending=False).head(10)
                     st.dataframe(
                         top_v[["Ticker", "Venta/100", "Precio Actual", "Veredicto"]].style
@@ -348,7 +371,7 @@ def pagina_proyecciones() -> None:
                         .format({"Venta/100": "{:.0f}", "Precio Actual": "${:,.2f}"}, na_rep="—"),
                         use_container_width=True, hide_index=True)
 
-                with st.expander("🔍 Ver análisis completo de todas"):
+                with st.expander("Ver análisis completo de todas"):
                     cols = ["Ticker", "Compra/100", "Venta/100", "Precio Actual",
                             "Máx período", "Mín período", "Justificación"]
                     st.dataframe(
@@ -379,13 +402,13 @@ def pagina_proyecciones() -> None:
             column_config={
                 "Ticker": st.column_config.TextColumn("Ticker", help="Ej: NVDA, AMZN"),
                 "ObjetivoCompra": st.column_config.NumberColumn(
-                    "🎯 Precio objetivo de compra ($)", min_value=0.0, format="$%.2f",
+                    "Precio objetivo de compra ($)", min_value=0.0, format="$%.2f",
                     help="Opcional: precio al que te gustaría comprar."),
             })
 
         if storage.configurado():
             sc1, sc2 = st.columns(2)
-            if sc1.button("💾 Guardar seguimiento en la nube", key="guardar_seg",
+            if sc1.button("Guardar seguimiento", key="guardar_seg",
                           use_container_width=True):
                 dfg = editado.copy()
                 dfg["Ticker"] = dfg["Ticker"].astype(str).str.strip().str.upper()
@@ -394,7 +417,7 @@ def pagina_proyecciones() -> None:
                 with st.spinner("Guardando en Google Sheets…"):
                     ok, msg = storage.guardar(usuario, "seguimiento", cols_seg, dfg)
                 (st.success if ok else st.error)(msg)
-            if sc2.button("☁️ Cargar seguimiento guardado", key="cargar_seg",
+            if sc2.button("Cargar seguimiento", key="cargar_seg",
                           use_container_width=True):
                 with st.spinner("Cargando desde Google Sheets…"):
                     df_nube, _ = storage.cargar(usuario, "seguimiento", cols_seg)
@@ -418,19 +441,19 @@ def pagina_proyecciones() -> None:
             })
             tabla, _, _, fuentes = analizar_lista(df, periodo, fuente, meses)
             if fuentes:
-                st.caption(f"📡 Datos de **{', '.join(sorted(fuentes))}** · "
-                           f"horizonte **{meses} meses**")
+                st.caption(f"Fuente: {', '.join(sorted(fuentes))} · "
+                           f"horizonte {meses} meses")
 
             def estado_compra(row: pd.Series) -> str:
                 if row["Veredicto"] == "SIN DATOS":
                     return "—"
                 if row["Veredicto"] == "COMPRAR" or (pd.notna(row["Compra/100"])
                                                      and row["Compra/100"] >= 70):
-                    return "✅ ¡Comprar ya!"
+                    return "Comprar"
                 if (row["Obj. Compra"] > 0 and pd.notna(row["Precio Actual"])
                         and row["Precio Actual"] <= row["Obj. Compra"]):
-                    return "✅ En tu precio objetivo"
-                return "⏳ Esperar"
+                    return "En tu objetivo"
+                return "Esperar"
 
             tabla["¿Comprar?"] = tabla.apply(estado_compra, axis=1)
             cols = ["Ticker", "¿Comprar?", "Compra/100", "Venta/100", "Precio Actual",
@@ -441,58 +464,58 @@ def pagina_proyecciones() -> None:
                          "Precio Actual": "${:,.2f}", "Obj. Compra": "${:,.2f}"}, na_rep="—"),
                 use_container_width=True, hide_index=True)
 
-            listos = tabla[tabla["¿Comprar?"].str.startswith("✅")]
+            listos = tabla[tabla["¿Comprar?"].isin(["Comprar", "En tu objetivo"])]
             if not listos.empty:
-                st.success(f"🔔 {len(listos)} acción(es) en zona de compra: "
+                st.success(f"{len(listos)} acción(es) en zona de compra: "
                            f"{', '.join(listos['Ticker'])}.")
                 for _, r in listos.iterrows():
                     st.info(f"**{r['Ticker']}** — {r['Justificación']}")
             else:
-                st.caption("Ninguna está aún en zona de compra. Sigue monitoreando. ⏳")
+                st.caption("Ninguna está aún en zona de compra. Sigue monitoreando.")
 
 
 # ---------------------------------------------------------------------------
 # 4. ROUTER DE SECCIONES + SIDEBAR
 # ---------------------------------------------------------------------------
-seccion = st.sidebar.radio("📂 Sección", ["📊 Mi portafolio", "🔭 Proyecciones"])
+st.sidebar.header("Navegación")
+seccion = st.sidebar.radio("Sección", ["Mi portafolio", "Proyecciones"],
+                           label_visibility="collapsed")
 st.sidebar.divider()
 
-# La sección de Proyecciones se dibuja aparte y detiene aquí la ejecución,
-# así el cuerpo de "Mi portafolio" (más abajo) solo corre en su propia sección.
-if seccion == "🔭 Proyecciones":
+# La sección de Proyecciones se dibuja aparte y detiene aquí la ejecución.
+if seccion == "Proyecciones":
     pagina_proyecciones()
     st.stop()
 
-st.sidebar.title("⚙️ Configuración")
-st.sidebar.markdown("Carga tu portafolio o escribe los tickers a analizar.")
-
+st.sidebar.header("Cartera")
 modo = st.sidebar.radio(
-    "¿Cómo quieres cargar tu cartera?",
+    "Origen de los datos",
     ["Mi cartera (ingreso manual)", "Subir archivo CSV", "Solo tickers (sin posición)"],
-    help="'Mi cartera' te deja escribir tus acciones, cantidad y precio de compra "
-         "para ver ganancia/pérdida y recomendación de venta, todo dentro de la app.",
+    help="'Mi cartera' te permite escribir tus acciones, cantidad y precio de compra.",
 )
+st.sidebar.divider()
+
+st.sidebar.header("Análisis")
 meses = selector_horizonte("port")
 periodo = periodo_descarga(meses)
-
-# Efectivo inicial en mano; el registro de operaciones lo ajusta (compras/ventas).
-efectivo_inicial = st.sidebar.number_input(
-    "💵 Efectivo inicial ($)", min_value=0.0, step=100.0,
-    value=float(st.session_state.get("efectivo", 0.0)), key="efectivo",
-    help="Dinero de partida. Tus compras lo restan y tus ventas lo suman "
-         "(según el registro de operaciones).")
-
-# Selector de fuente de datos (etiquetas en la constante global _ETIQUETAS_FUENTE).
 fuente_datos = st.sidebar.selectbox(
-    "Fuente de datos:", options=list(_ETIQUETAS_FUENTE.keys()),
+    "Fuente de datos", options=list(_ETIQUETAS_FUENTE.keys()),
     format_func=lambda k: _ETIQUETAS_FUENTE[k], index=0,
     help="En 'Automática' se prueba una fuente tras otra hasta obtener datos.",
 )
 if fuente_datos in ("auto", "twelvedata") and not analysis._secret("TWELVEDATA_API_KEY"):
     st.sidebar.caption(
-        "💡 Para habilitar Twelve Data como respaldo, añade `TWELVEDATA_API_KEY` "
-        "en los *secrets* (API key gratuita en twelvedata.com)."
+        "Para habilitar Twelve Data como respaldo, añade TWELVEDATA_API_KEY "
+        "en los secrets (API key gratuita en twelvedata.com)."
     )
+st.sidebar.divider()
+
+st.sidebar.header("Capital")
+efectivo_inicial = st.sidebar.number_input(
+    "Efectivo inicial ($)", min_value=0.0, step=100.0,
+    value=float(st.session_state.get("efectivo", 0.0)), key="efectivo",
+    help="Dinero de partida. Tus compras lo restan y tus ventas lo suman "
+         "según el registro de operaciones.")
 
 # Columnas estándar del portafolio (las de objetivo son opcionales en el CSV).
 COLS = ["Ticker", "Cantidad", "PrecioMedio", "ObjetivoCompra", "ObjetivoVenta"]
@@ -558,11 +581,11 @@ def _leer_tickers() -> pd.DataFrame:
 
 def _editor_mi_cartera() -> pd.DataFrame:
     """Tabla editable en el cuerpo principal para ingresar la cartera a mano."""
-    st.subheader("💼 Mi cartera")
+    st.subheader("Mi cartera")
     st.caption(
         "Escribe cada acción que compraste: su **ticker**, **cuántas** tienes y a "
-        "**qué precio** las compraste. Los objetivos de venta/compra son opcionales. "
-        "Para añadir filas usa el icono ➕ de la tabla; para borrar, marca la fila y pulsa 🗑️."
+        "**qué precio** las compraste. Los objetivos de compra/venta son opcionales. "
+        "Usa la última fila para añadir; selecciona una fila y pulsa Supr para borrar."
     )
     usuario = st.session_state.get("usuario", "")
     cols_nube = ["Ticker", "Cantidad", "PrecioMedio", "ObjetivoCompra", "ObjetivoVenta"]
@@ -589,23 +612,23 @@ def _editor_mi_cartera() -> pd.DataFrame:
                 "Precio de compra ($)", min_value=0.0, format="$%.2f",
                 help="Precio medio al que compraste cada acción."),
             "ObjetivoCompra": st.column_config.NumberColumn(
-                "🟢 Obj. compra ($)", min_value=0.0, format="$%.2f"),
+                "Obj. compra ($)", min_value=0.0, format="$%.2f"),
             "ObjetivoVenta": st.column_config.NumberColumn(
-                "🔴 Obj. venta ($)", min_value=0.0, format="$%.2f"),
+                "Obj. venta ($)", min_value=0.0, format="$%.2f"),
         },
     )
     cartera = _normalizar(editado.copy())
 
     # Guardado permanente en Google Sheets (si está configurado).
     if storage.configurado():
-        st.caption("☁️ Tu cartera se guarda en Google Sheets. Pulsa **Guardar** al "
-                   "terminar, y **Cargar** para traer tu cartera guardada.")
+        st.caption("Tu cartera se guarda en Google Sheets. Pulsa Guardar al "
+                   "terminar, y Cargar para traer tu cartera guardada.")
         bcol1, bcol2 = st.columns(2)
-        if bcol1.button("💾 Guardar mi cartera en la nube", use_container_width=True):
+        if bcol1.button("Guardar en la nube", use_container_width=True):
             with st.spinner("Guardando en Google Sheets…"):
                 ok, msg = storage.guardar(usuario, "cartera", cols_nube, cartera)
             (st.success if ok else st.error)(msg)
-        if bcol2.button("☁️ Cargar mi cartera guardada", use_container_width=True):
+        if bcol2.button("Cargar guardado", use_container_width=True):
             with st.spinner("Cargando desde Google Sheets…"):
                 df_nube, _ = storage.cargar(usuario, "cartera", cols_nube)
             if not df_nube.empty:
@@ -615,7 +638,7 @@ def _editor_mi_cartera() -> pd.DataFrame:
             else:
                 st.info("Aún no tienes una cartera guardada para tu usuario.")
     else:
-        st.caption("☁️ Configura Google Sheets en los *secrets* para guardar tu "
+        st.caption("Configura Google Sheets en los secrets para guardar tu "
                    "cartera de forma permanente (ver README).")
 
     return cartera
@@ -635,9 +658,9 @@ def seccion_operaciones(usuario: str) -> float:
     Diario de compras/ventas. Cada COMPRA resta efectivo y cada VENTA lo suma.
     Devuelve el impacto neto en el efectivo (ventas − compras).
     """
-    st.subheader("📒 Registro de operaciones")
+    st.subheader("Registro de operaciones")
     st.caption("Anota cada compra y venta que hagas. **Comprar resta** efectivo y "
-               "**vender suma**. Usa ➕ para añadir filas; guarda en la nube para conservarlo.")
+               "**vender suma**. Guarda en la nube para conservarlo.")
     cols_op = ["Fecha", "Tipo", "Ticker", "Cantidad", "Precio"]
 
     if "operaciones_df" not in st.session_state:
@@ -667,18 +690,18 @@ def seccion_operaciones(usuario: str) -> float:
     neto = float(total_ventas - total_compras)
 
     m1, m2, m3 = st.columns(3)
-    m1.metric("🔴 Invertido en compras", f"${total_compras:,.2f}")
-    m2.metric("🟢 Recibido en ventas", f"${total_ventas:,.2f}")
-    m3.metric("💵 Impacto neto en efectivo", f"{neto:+,.2f} $")
+    m1.metric("Invertido en compras", f"${total_compras:,.2f}")
+    m2.metric("Recibido en ventas", f"${total_ventas:,.2f}")
+    m3.metric("Impacto neto en efectivo", f"{neto:+,.2f} $")
 
     if storage.configurado():
         oc1, oc2 = st.columns(2)
-        if oc1.button("💾 Guardar operaciones en la nube", key="guardar_op",
+        if oc1.button("Guardar operaciones", key="guardar_op",
                       use_container_width=True):
             with st.spinner("Guardando en Google Sheets…"):
                 ok, msg = storage.guardar(usuario, "operaciones", cols_op, op[cols_op])
             (st.success if ok else st.error)(msg)
-        if oc2.button("☁️ Cargar operaciones guardadas", key="cargar_op",
+        if oc2.button("Cargar operaciones", key="cargar_op",
                       use_container_width=True):
             with st.spinner("Cargando desde Google Sheets…"):
                 df_nube, _ = storage.cargar(usuario, "operaciones", cols_op)
@@ -700,9 +723,9 @@ if "notif_enviada_para" not in st.session_state:
 # ---------------------------------------------------------------------------
 # 5. CUERPO PRINCIPAL
 # ---------------------------------------------------------------------------
-st.title("📊 Dashboard de Análisis de Portafolio")
+st.title("Dashboard de Portafolio")
 st.caption(
-    "Análisis técnico automatizado con datos de mercado en vivo · "
+    "Análisis técnico con datos de mercado en vivo · "
     f"Actualizado: {datetime.now():%Y-%m-%d %H:%M}"
 )
 
@@ -710,7 +733,7 @@ st.caption(
 portafolio = obtener_cartera()
 
 if portafolio.empty:
-    st.warning("👆 Añade al menos una acción para comenzar (tabla de arriba, "
+    st.warning("Añade al menos una acción para comenzar (tabla de arriba, "
                "o la barra lateral según el modo elegido).")
     st.stop()
 
@@ -719,7 +742,7 @@ if portafolio.empty:
 # En el modo "Mi cartera" los objetivos ya se ingresan en la propia tabla, así
 # que aquí solo mostramos este editor para los modos CSV y lista de tickers.
 if modo != "Mi cartera (ingreso manual)":
-    st.subheader("🎯 Objetivos de precio para alertas")
+    st.subheader("Objetivos de precio para alertas")
     st.caption(
         "Define un precio objetivo de compra y/o venta por acción. Al recargar, "
         "el dashboard te avisará (y opcionalmente por email) cuando el precio los cruce."
@@ -730,10 +753,10 @@ if modo != "Mi cartera (ingreso manual)":
         column_config={
             "Ticker": st.column_config.TextColumn("Ticker", disabled=True),
             "ObjetivoCompra": st.column_config.NumberColumn(
-                "🟢 Objetivo compra ($)", min_value=0.0, format="$%.2f",
+                "Objetivo compra ($)", min_value=0.0, format="$%.2f",
                 help="Alerta cuando el precio caiga a este valor o menos."),
             "ObjetivoVenta": st.column_config.NumberColumn(
-                "🔴 Objetivo venta ($)", min_value=0.0, format="$%.2f",
+                "Objetivo venta ($)", min_value=0.0, format="$%.2f",
                 help="Alerta cuando el precio suba a este valor o más."),
         },
         hide_index=True, use_container_width=True, key="editor_objetivos",
@@ -759,18 +782,16 @@ st.divider()
 enviar_notificacion = False
 canales = notifications.canales_disponibles()
 if canales:
-    etiquetas = {"email": "📧 email", "telegram": "✈️ Telegram"}
-    nombres = " y ".join(etiquetas[c] for c in canales)
+    nombres = " y ".join("email" if c == "email" else "Telegram" for c in canales)
     enviar_notificacion = st.checkbox(
-        f"🔔 Enviarme las alertas por {nombres}", value=False,
+        f"Enviarme las alertas por {nombres}", value=False,
         help="Usa las credenciales configuradas en los secrets de la app.",
     )
 else:
     st.caption(
-        "ℹ️ Para recibir alertas por **email** o **Telegram**, configura las "
-        "credenciales en `.streamlit/secrets.toml` (local) o en los *Secrets* de "
-        "Streamlit Cloud. Para alertas aunque la app esté cerrada, usa "
-        "`alert_checker.py` con GitHub Actions."
+        "Para recibir alertas por email o Telegram, configura las credenciales en "
+        ".streamlit/secrets.toml (local) o en los Secrets de Streamlit Cloud. "
+        "Para alertas aunque la app esté cerrada, usa alert_checker.py con GitHub Actions."
     )
 
 st.divider()
@@ -782,27 +803,27 @@ tabla, historicos, alertas_disparadas, fuentes_usadas = analizar_lista(
 
 # Indicamos de qué fuente(s) salieron los datos (útil cuando Yahoo falla).
 if fuentes_usadas:
-    st.caption(f"📡 Datos obtenidos de: **{', '.join(sorted(fuentes_usadas))}**")
+    st.caption(f"Fuente de datos: {', '.join(sorted(fuentes_usadas))}")
 elif len(tabla):
     st.warning(
-        "⚠️ Ninguna fuente devolvió datos. Puede ser un límite temporal de las "
-        "APIs; espera un momento y recarga, o añade una `TWELVEDATA_API_KEY` en "
-        "los *secrets* para habilitar un respaldo fiable."
+        "Ninguna fuente devolvió datos. Puede ser un límite temporal de las "
+        "APIs; espera un momento y recarga, o añade una TWELVEDATA_API_KEY en "
+        "los secrets para habilitar un respaldo fiable."
     )
 
 
 # ---- 5c. Panel de alertas activas -----------------------------------------
 if alertas_disparadas:
-    st.subheader("🔔 Alertas de precio activas")
+    st.subheader("Alertas activas")
     for a in alertas_disparadas:
         (st.success if a["tipo"] == "COMPRA" else st.error)(a["mensaje"])
-        st.toast(a["mensaje"], icon="🔔")
+        st.toast(a["mensaje"])
 
     # Envío de notificaciones (una sola vez por combinación de alertas en la sesión)
     if enviar_notificacion:
         firma = frozenset((a["ticker"], a["tipo"]) for a in alertas_disparadas)
         if firma not in st.session_state.notif_enviada_para:
-            asunto = f"🔔 {len(alertas_disparadas)} alerta(s) de precio en tu portafolio"
+            asunto = f"{len(alertas_disparadas)} alerta(s) de precio en tu portafolio"
             cuerpo = notifications.formatear_alertas(alertas_disparadas)
             resultados = notifications.notificar(asunto, cuerpo)
             for canal, ok, msg in resultados:
@@ -823,16 +844,16 @@ rend_pct = (rend_abs / coste_total * 100) if coste_total > 0 else np.nan
 patrimonio = valor_num + efectivo
 
 c1, c2, c3, c4, c5 = st.columns(5)
-c1.metric("💰 Valor del portafolio", f"${valor_total:,.2f}" if tiene_posiciones else "—")
-c2.metric("💵 Efectivo disponible", f"${efectivo:,.2f}",
+c1.metric("Valor del portafolio", f"${valor_total:,.2f}" if tiene_posiciones else "—")
+c2.metric("Efectivo disponible", f"${efectivo:,.2f}",
           help="Efectivo inicial ajustado por tus compras y ventas registradas.")
-c3.metric("🏦 Patrimonio total", f"${patrimonio:,.2f}",
+c3.metric("Patrimonio total", f"${patrimonio:,.2f}",
           help="Valor del portafolio + efectivo disponible.")
-c4.metric("📈 Rendimiento global", f"${rend_abs:,.2f}" if tiene_posiciones else "—",
+c4.metric("Rendimiento", f"${rend_abs:,.2f}" if tiene_posiciones else "—",
           f"{rend_pct:+.2f}%" if pd.notna(rend_pct) else None)
 n_compra = (tabla["Veredicto"] == "COMPRAR").sum()
 n_venta = (tabla["Veredicto"] == "VENDER").sum()
-c5.metric("🚦 Señales", f"{n_compra} compra / {n_venta} venta")
+c5.metric("Señales", f"{n_compra} compra / {n_venta} venta")
 
 st.divider()
 
@@ -841,14 +862,14 @@ st.divider()
 if tiene_posiciones:
     fig_dist = grafico_distribucion(tabla)
     if fig_dist is not None:
-        st.subheader("🥧 Distribución del portafolio")
+        st.subheader("Distribución del portafolio")
         st.caption("Peso de cada acción sobre el valor total de tu cartera.")
         st.plotly_chart(fig_dist, use_container_width=True)
         st.divider()
 
 
 # ---- 5e. Tabla de recomendaciones -----------------------------------------
-st.subheader("🚦 Recomendaciones por acción")
+st.subheader("Recomendaciones por acción")
 
 
 cols_mostrar = ["Ticker", "Veredicto", "Compra/100", "Venta/100", "Precio Actual",
@@ -877,7 +898,7 @@ st.divider()
 
 
 # ---- 5f. Gráficos al seleccionar un ticker --------------------------------
-st.subheader("📉 Análisis técnico detallado")
+st.subheader("Análisis técnico detallado")
 tickers_validos = list(historicos.keys())
 if not tickers_validos:
     st.info("No hay tickers con datos suficientes para graficar.")
@@ -901,15 +922,15 @@ else:
     r_sel = analysis.analizar_rango(historicos[ticker_sel], meses)
     if r_sel:
         s1, s2, s3, s4 = st.columns(4)
-        s1.metric("🟢 Puntaje COMPRA", f"{r_sel['puntaje_compra']}/100")
-        s2.metric("🔴 Puntaje VENTA", f"{r_sel['puntaje_venta']}/100")
-        s3.metric(f"Máx {meses}m", f"${r_sel['max']:,.2f}",
+        s1.metric("Puntaje de compra", f"{r_sel['puntaje_compra']}/100")
+        s2.metric("Puntaje de venta", f"{r_sel['puntaje_venta']}/100")
+        s3.metric(f"Máximo {meses}m", f"${r_sel['max']:,.2f}",
                   f"-{r_sel['dist_max_pct']:.1f}% hasta ahí", delta_color="off")
-        s4.metric(f"Mín {meses}m", f"${r_sel['min']:,.2f}",
+        s4.metric(f"Mínimo {meses}m", f"${r_sel['min']:,.2f}",
                   f"+{r_sel['dist_min_pct']:.1f}% desde ahí", delta_color="off")
         st.caption(
-            f"🟢 **Zona de compra:** ${r_sel['zona_compra'][0]:,.2f} – ${r_sel['zona_compra'][1]:,.2f}"
-            f"   ·   🔴 **Zona de venta:** ${r_sel['zona_venta'][0]:,.2f} – ${r_sel['zona_venta'][1]:,.2f}")
+            f"**Zona de compra:** ${r_sel['zona_compra'][0]:,.2f} – ${r_sel['zona_compra'][1]:,.2f}"
+            f"   ·   **Zona de venta:** ${r_sel['zona_venta'][0]:,.2f} – ${r_sel['zona_venta'][1]:,.2f}")
 
     d1, d2, d3 = st.columns([1, 1, 2])
     color = COLOR_VEREDICTO.get(fila_sel["Veredicto"], "#78909c")
@@ -918,7 +939,7 @@ else:
         f"text-align:center;color:#0e1117;font-weight:800;font-size:1.3rem;'>"
         f"{fila_sel['Veredicto']}</div>", unsafe_allow_html=True)
     d2.metric("RSI (14)", f"{fila_sel['RSI']:.0f}" if pd.notna(fila_sel['RSI']) else "—")
-    d3.info(f"📝 Recomendación: {fila_sel['Justificación']}")
+    d3.info(f"Recomendación: {fila_sel['Justificación']}")
 
     fig = construir_grafico(
         historicos[ticker_sel], ticker_sel,
@@ -946,15 +967,14 @@ portafolio.rename(columns={
 
 dcol1, dcol2 = st.columns(2)
 dcol1.download_button(
-    "⬇️ Descargar recomendaciones (CSV)", data=buf_rec.getvalue(),
+    "Descargar recomendaciones (CSV)", data=buf_rec.getvalue(),
     file_name=f"recomendaciones_{datetime.now():%Y%m%d}.csv", mime="text/csv")
 dcol2.download_button(
-    "⬇️ Descargar portafolio con objetivos (CSV)", data=buf_port.getvalue(),
+    "Descargar portafolio con objetivos (CSV)", data=buf_port.getvalue(),
     file_name="portfolio_con_objetivos.csv", mime="text/csv",
     help="Úsalo con alert_checker.py para recibir alertas aunque la app esté cerrada.")
 
 st.caption(
-    "⚠️ **Aviso:** Herramienta educativa de análisis técnico. No constituye "
-    "asesoramiento financiero ni recomendación de inversión. Haz tu propia "
-    "investigación antes de operar."
+    "Aviso: herramienta educativa de análisis técnico. No constituye asesoramiento "
+    "financiero ni recomendación de inversión. Haz tu propia investigación antes de operar."
 )

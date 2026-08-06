@@ -342,7 +342,7 @@ def evaluar_alerta(
             "precio_actual": precio_actual,
             "objetivo": objetivo_compra,
             "mensaje": (
-                f"🟢 {ticker}: precio ${precio_actual:,.2f} ≤ objetivo de compra "
+                f"{ticker}: precio ${precio_actual:,.2f} ≤ objetivo de compra "
                 f"${objetivo_compra:,.2f}. Oportunidad de COMPRA."
             ),
         })
@@ -354,7 +354,7 @@ def evaluar_alerta(
             "precio_actual": precio_actual,
             "objetivo": objetivo_venta,
             "mensaje": (
-                f"🔴 {ticker}: precio ${precio_actual:,.2f} ≥ objetivo de venta "
+                f"{ticker}: precio ${precio_actual:,.2f} ≥ objetivo de venta "
                 f"${objetivo_venta:,.2f}. Considera VENDER."
             ),
         })
@@ -463,14 +463,14 @@ def evaluar_alerta_rango(ticker: str, r: dict, umbral_pct: float = 5.0) -> list[
         alertas.append({
             "ticker": ticker, "tipo": "COMPRA",
             "precio_actual": r["precio"], "objetivo": r["min"],
-            "mensaje": (f"🟢 {ticker}: ${r['precio']:,.2f} cerca del MÍNIMO de "
+            "mensaje": (f"{ticker}: ${r['precio']:,.2f} cerca del MÍNIMO de "
                         f"{r['meses']}m (${r['min']:,.2f}). Zona interesante de COMPRA."),
         })
     if r["dist_max_pct"] <= umbral_pct or r["posicion_pct"] >= 85:
         alertas.append({
             "ticker": ticker, "tipo": "VENTA",
             "precio_actual": r["precio"], "objetivo": r["max"],
-            "mensaje": (f"🔴 {ticker}: ${r['precio']:,.2f} cerca del MÁXIMO de "
+            "mensaje": (f"{ticker}: ${r['precio']:,.2f} cerca del MÁXIMO de "
                         f"{r['meses']}m (${r['max']:,.2f}). Zona interesante de VENTA."),
         })
     return alertas

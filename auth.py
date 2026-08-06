@@ -52,8 +52,8 @@ def _pantalla_login() -> None:
     with col_centro:
         st.markdown("<div style='height: 6vh'></div>", unsafe_allow_html=True)
         st.markdown(
-            "<h1 style='text-align:center'>🔐 Acceso al Dashboard</h1>"
-            "<p style='text-align:center;color:#9aa0aa'>"
+            "<h1 style='text-align:center;font-weight:600'>Acceso</h1>"
+            "<p style='text-align:center;color:#8b93a1'>"
             "Introduce tus credenciales para continuar.</p>",
             unsafe_allow_html=True,
         )
@@ -66,8 +66,8 @@ def _pantalla_login() -> None:
             return
 
         with st.form("formulario_login", clear_on_submit=False):
-            usuario = st.text_input("👤 Usuario", placeholder="Nombre de usuario")
-            password = st.text_input("🔑 Contraseña", type="password",
+            usuario = st.text_input("Usuario", placeholder="Nombre de usuario")
+            password = st.text_input("Contraseña", type="password",
                                      placeholder="Contraseña")
             entrar = st.form_submit_button("Entrar", use_container_width=True,
                                            type="primary")
@@ -78,10 +78,10 @@ def _pantalla_login() -> None:
                 st.session_state.usuario = usuario.strip()
                 st.rerun()
             else:
-                st.error("❌ Usuario o contraseña incorrectos.")
+                st.error("Usuario o contraseña incorrectos.")
 
         st.caption(
-            "🔒 Herramienta privada. El acceso está restringido a usuarios autorizados."
+            "Herramienta privada. El acceso está restringido a usuarios autorizados."
         )
 
 
@@ -100,8 +100,8 @@ def requerir_login() -> bool:
 def barra_usuario() -> None:
     """Muestra el usuario activo y un botón de cerrar sesión en la barra lateral."""
     with st.sidebar:
-        st.success(f"👤 Sesión: **{st.session_state.get('usuario', '')}**")
-        if st.button("🚪 Cerrar sesión", use_container_width=True):
+        st.markdown(f"Sesión: **{st.session_state.get('usuario', '')}**")
+        if st.button("Cerrar sesión", use_container_width=True):
             st.session_state.autenticado = False
             st.session_state.pop("usuario", None)
             st.rerun()
