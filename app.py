@@ -142,18 +142,25 @@ def mostrar_noticias(noticias: list[dict], maximo: int = 12) -> None:
         st.caption("No hay noticias disponibles ahora mismo. Para un feed más fiable, "
                    "añade FINNHUB_API_KEY en los secrets (gratis en finnhub.io).")
         return
-    con_fecha = [n for n in noticias if n.get("fecha") is not None]
+    def _tiene_fecha(n):
+        return n.get("fecha") is not None and pd.notna(n["fecha"])
+
+    con_fecha = [n for n in noticias if _tiene_fecha(n)]
     con_fecha.sort(key=lambda n: n["fecha"], reverse=True)
-    orden = con_fecha + [n for n in noticias if n.get("fecha") is None]
+    orden = con_fecha + [n for n in noticias if not _tiene_fecha(n)]
     etiqueta = {"positivo": "Positivo", "negativo": "Negativo", "neutral": "Neutral"}
     for n in orden[:maximo]:
-        fecha_txt = (n["fecha"].tz_convert(None).strftime("%d %b %Y, %H:%M")
-                     if n.get("fecha") is not None else "")
+        try:
+            fecha_txt = (n["fecha"].tz_convert(None).strftime("%d %b %Y, %H:%M")
+                         if _tiene_fecha(n) else "")
+        except Exception:
+            fecha_txt = ""
+        tk, tit = n.get("ticker", ""), n.get("titulo", "")
         if n.get("enlace"):
-            st.markdown(f"**{n['ticker']}** · [{n['titulo']}]({n['enlace']})")
+            st.markdown(f"**{tk}** · [{tit}]({n['enlace']})")
         else:
-            st.markdown(f"**{n['ticker']}** · {n['titulo']}")
-        st.caption(f"Sentimiento estimado: {etiqueta[n['sentimiento']]} · "
+            st.markdown(f"**{tk}** · {tit}")
+        st.caption(f"Sentimiento estimado: {etiqueta.get(n.get('sentimiento'), 'Neutral')} · "
                    f"{n.get('editor', '')} · {fecha_txt}")
 
 

@@ -503,13 +503,23 @@ def _sentimiento(texto: str) -> str:
     return "neutral"
 
 
+def _fecha_ts(ts, unidad=None) -> "pd.Timestamp | None":
+    """Convierte a Timestamp UTC de forma segura; None si no se puede."""
+    try:
+        f = pd.to_datetime(ts, unit=unidad, utc=True, errors="coerce") if unidad \
+            else pd.to_datetime(ts, utc=True, errors="coerce")
+        return f if pd.notna(f) else None
+    except Exception:
+        return None
+
+
 def _noticias_finnhub(ticker: str, dias: int = 7, max_items: int = 8) -> list[dict]:
     key = _secret("FINNHUB_API_KEY")
     if not key:
         return []
-    hoy = pd.Timestamp.now().normalize()
-    desde = hoy - pd.Timedelta(days=dias)
     try:
+        hoy = pd.Timestamp.now().normalize()
+        desde = hoy - pd.Timedelta(days=dias)
         resp = requests.get(
             "https://finnhub.io/api/v1/company-news",
             params={"symbol": ticker, "from": desde.strftime("%Y-%m-%d"),
@@ -522,15 +532,21 @@ def _noticias_finnhub(ticker: str, dias: int = 7, max_items: int = 8) -> list[di
         return []
     out = []
     for it in data[:max_items]:
-        titulo = it.get("headline", "")
-        if not titulo:
+        try:
+            if not isinstance(it, dict):
+                continue
+            titulo = str(it.get("headline") or "").strip()
+            if not titulo:
+                continue
+            resumen = str(it.get("summary") or "")
+            out.append({"ticker": ticker, "titulo": titulo,
+                        "editor": str(it.get("source") or ""),
+                        "enlace": str(it.get("url") or ""),
+                        "fecha": _fecha_ts(it.get("datetime"), unidad="s"),
+                        "resumen": resumen,
+                        "sentimiento": _sentimiento(f"{titulo} {resumen}")})
+        except Exception:
             continue
-        ts = it.get("datetime")
-        fecha = pd.to_datetime(ts, unit="s", utc=True) if ts else None
-        resumen = it.get("summary", "")
-        out.append({"ticker": ticker, "titulo": titulo, "editor": it.get("source", ""),
-                    "enlace": it.get("url", ""), "fecha": fecha, "resumen": resumen,
-                    "sentimiento": _sentimiento(f"{titulo} {resumen}")})
     return out
 
 
@@ -539,36 +555,45 @@ def _noticias_yfinance(ticker: str, max_items: int = 8) -> list[dict]:
         raw = yf.Ticker(ticker).news or []
     except Exception:
         return []
+    if not isinstance(raw, list):
+        return []
     out = []
     for it in raw[:max_items]:
-        c = it.get("content") if isinstance(it.get("content"), dict) else it
-        titulo = c.get("title") or it.get("title", "")
-        if not titulo:
+        try:
+            if not isinstance(it, dict):
+                continue
+            cont = it.get("content")
+            c = cont if isinstance(cont, dict) else it
+            titulo = str(c.get("title") or it.get("title") or "").strip()
+            if not titulo:
+                continue
+            prov = c.get("provider")
+            editor = prov.get("displayName", "") if isinstance(prov, dict) else ""
+            editor = editor or it.get("publisher") or ""
+            cu = c.get("canonicalUrl") or c.get("clickThroughUrl")
+            enlace = cu.get("url", "") if isinstance(cu, dict) else ""
+            enlace = enlace or it.get("link") or ""
+            fecha = _fecha_ts(it.get("providerPublishTime"), unidad="s")
+            if fecha is None:
+                fecha = _fecha_ts(c.get("pubDate") or c.get("displayTime"))
+            out.append({"ticker": ticker, "titulo": titulo, "editor": str(editor),
+                        "enlace": str(enlace), "fecha": fecha, "resumen": "",
+                        "sentimiento": _sentimiento(titulo)})
+        except Exception:
             continue
-        prov = c.get("provider") or {}
-        editor = prov.get("displayName", "") if isinstance(prov, dict) else ""
-        editor = editor or it.get("publisher", "")
-        cu = c.get("canonicalUrl") or c.get("clickThroughUrl") or {}
-        enlace = cu.get("url", "") if isinstance(cu, dict) else ""
-        enlace = enlace or it.get("link", "")
-        ts = it.get("providerPublishTime")
-        fecha = pd.to_datetime(ts, unit="s", utc=True) if ts else None
-        if fecha is None:
-            ps = c.get("pubDate") or c.get("displayTime")
-            fecha = pd.to_datetime(ps, utc=True, errors="coerce") if ps else None
-        out.append({"ticker": ticker, "titulo": titulo, "editor": editor,
-                    "enlace": enlace, "fecha": fecha, "resumen": "",
-                    "sentimiento": _sentimiento(titulo)})
     return out
 
 
 def obtener_noticias(ticker: str, max_items: int = 8) -> list[dict]:
-    """Noticias del ticker: Finnhub si hay API key, si no Yahoo Finance."""
-    if _secret("FINNHUB_API_KEY"):
-        finn = _noticias_finnhub(ticker, max_items=max_items)
-        if finn:
-            return finn
-    return _noticias_yfinance(ticker, max_items=max_items)
+    """Noticias del ticker: Finnhub si hay API key, si no Yahoo Finance. Nunca lanza."""
+    try:
+        if _secret("FINNHUB_API_KEY"):
+            finn = _noticias_finnhub(ticker, max_items=max_items)
+            if finn:
+                return finn
+        return _noticias_yfinance(ticker, max_items=max_items)
+    except Exception:
+        return []
 
 
 def evaluar_alerta_noticia(ticker: str, noticias: list[dict], horas: int = 24) -> list[dict]:
@@ -576,7 +601,7 @@ def evaluar_alerta_noticia(ticker: str, noticias: list[dict], horas: int = 24) -
     if not noticias:
         return []
     ahora = pd.Timestamp.now(tz="UTC")
-    recientes = [n for n in noticias if n.get("fecha") is not None
+    recientes = [n for n in noticias if n.get("fecha") is not None and pd.notna(n["fecha"])
                  and (ahora - n["fecha"]).total_seconds() <= horas * 3600]
     if not recientes:
         return []
