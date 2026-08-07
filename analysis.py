@@ -474,3 +474,118 @@ def evaluar_alerta_rango(ticker: str, r: dict, umbral_pct: float = 5.0) -> list[
                         f"{r['meses']}m (${r['max']:,.2f}). Zona interesante de VENTA."),
         })
     return alertas
+
+
+# ---------------------------------------------------------------------------
+# 6. NOTICIAS (Finnhub con API key; Yahoo Finance como respaldo sin key)
+# ---------------------------------------------------------------------------
+_PALABRAS_POS = {
+    "beats", "surge", "soar", "record", "upgrade", "rally", "jump", "gain", "gains",
+    "strong", "profit", "growth", "raises", "outperform", "bullish", "buy", "boost",
+    "sube", "récord", "gana", "beneficio", "crece", "mejora", "supera", "alcista",
+}
+_PALABRAS_NEG = {
+    "miss", "plunge", "drop", "fall", "cut", "cuts", "downgrade", "loss", "weak",
+    "lawsuit", "probe", "warning", "slump", "bearish", "sell", "crash", "fraud",
+    "cae", "pierde", "recorte", "demanda", "caída", "débil", "baja", "bajista",
+}
+
+
+def _sentimiento(texto: str) -> str:
+    """Sentimiento heurístico por palabras clave (positivo/negativo/neutral)."""
+    t = (texto or "").lower()
+    pos = sum(1 for w in _PALABRAS_POS if w in t)
+    neg = sum(1 for w in _PALABRAS_NEG if w in t)
+    if pos > neg:
+        return "positivo"
+    if neg > pos:
+        return "negativo"
+    return "neutral"
+
+
+def _noticias_finnhub(ticker: str, dias: int = 7, max_items: int = 8) -> list[dict]:
+    key = _secret("FINNHUB_API_KEY")
+    if not key:
+        return []
+    hoy = pd.Timestamp.now().normalize()
+    desde = hoy - pd.Timedelta(days=dias)
+    try:
+        resp = requests.get(
+            "https://finnhub.io/api/v1/company-news",
+            params={"symbol": ticker, "from": desde.strftime("%Y-%m-%d"),
+                    "to": hoy.strftime("%Y-%m-%d"), "token": key},
+            timeout=15)
+        data = resp.json()
+    except Exception:
+        return []
+    if not isinstance(data, list):
+        return []
+    out = []
+    for it in data[:max_items]:
+        titulo = it.get("headline", "")
+        if not titulo:
+            continue
+        ts = it.get("datetime")
+        fecha = pd.to_datetime(ts, unit="s", utc=True) if ts else None
+        resumen = it.get("summary", "")
+        out.append({"ticker": ticker, "titulo": titulo, "editor": it.get("source", ""),
+                    "enlace": it.get("url", ""), "fecha": fecha, "resumen": resumen,
+                    "sentimiento": _sentimiento(f"{titulo} {resumen}")})
+    return out
+
+
+def _noticias_yfinance(ticker: str, max_items: int = 8) -> list[dict]:
+    try:
+        raw = yf.Ticker(ticker).news or []
+    except Exception:
+        return []
+    out = []
+    for it in raw[:max_items]:
+        c = it.get("content") if isinstance(it.get("content"), dict) else it
+        titulo = c.get("title") or it.get("title", "")
+        if not titulo:
+            continue
+        prov = c.get("provider") or {}
+        editor = prov.get("displayName", "") if isinstance(prov, dict) else ""
+        editor = editor or it.get("publisher", "")
+        cu = c.get("canonicalUrl") or c.get("clickThroughUrl") or {}
+        enlace = cu.get("url", "") if isinstance(cu, dict) else ""
+        enlace = enlace or it.get("link", "")
+        ts = it.get("providerPublishTime")
+        fecha = pd.to_datetime(ts, unit="s", utc=True) if ts else None
+        if fecha is None:
+            ps = c.get("pubDate") or c.get("displayTime")
+            fecha = pd.to_datetime(ps, utc=True, errors="coerce") if ps else None
+        out.append({"ticker": ticker, "titulo": titulo, "editor": editor,
+                    "enlace": enlace, "fecha": fecha, "resumen": "",
+                    "sentimiento": _sentimiento(titulo)})
+    return out
+
+
+def obtener_noticias(ticker: str, max_items: int = 8) -> list[dict]:
+    """Noticias del ticker: Finnhub si hay API key, si no Yahoo Finance."""
+    if _secret("FINNHUB_API_KEY"):
+        finn = _noticias_finnhub(ticker, max_items=max_items)
+        if finn:
+            return finn
+    return _noticias_yfinance(ticker, max_items=max_items)
+
+
+def evaluar_alerta_noticia(ticker: str, noticias: list[dict], horas: int = 24) -> list[dict]:
+    """Alerta si hay noticias en las últimas `horas` (prioriza las no neutrales)."""
+    if not noticias:
+        return []
+    ahora = pd.Timestamp.now(tz="UTC")
+    recientes = [n for n in noticias if n.get("fecha") is not None
+                 and (ahora - n["fecha"]).total_seconds() <= horas * 3600]
+    if not recientes:
+        return []
+    fuertes = [n for n in recientes if n["sentimiento"] != "neutral"]
+    muestra = (fuertes or recientes)[0]
+    tipo = {"positivo": "COMPRA", "negativo": "VENTA"}.get(muestra["sentimiento"], "NOTICIA")
+    return [{
+        "ticker": ticker, "tipo": tipo,
+        "precio_actual": float("nan"), "objetivo": float("nan"),
+        "mensaje": (f"{ticker}: {len(recientes)} noticia(s) reciente(s) "
+                    f"({muestra['sentimiento']}) — «{muestra['titulo'][:100]}»"),
+    }]

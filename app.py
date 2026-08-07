@@ -131,6 +131,32 @@ def obtener_info_fundamental(ticker: str) -> dict:
     return analysis.obtener_info_fundamental(ticker)
 
 
+@st.cache_data(ttl=30 * 60, show_spinner=False)
+def obtener_noticias(ticker: str) -> list[dict]:
+    return analysis.obtener_noticias(ticker)
+
+
+def mostrar_noticias(noticias: list[dict], maximo: int = 12) -> None:
+    """Lista las noticias ordenadas por fecha, con sentimiento estimado y enlace."""
+    if not noticias:
+        st.caption("No hay noticias disponibles ahora mismo. Para un feed más fiable, "
+                   "añade FINNHUB_API_KEY en los secrets (gratis en finnhub.io).")
+        return
+    con_fecha = [n for n in noticias if n.get("fecha") is not None]
+    con_fecha.sort(key=lambda n: n["fecha"], reverse=True)
+    orden = con_fecha + [n for n in noticias if n.get("fecha") is None]
+    etiqueta = {"positivo": "Positivo", "negativo": "Negativo", "neutral": "Neutral"}
+    for n in orden[:maximo]:
+        fecha_txt = (n["fecha"].tz_convert(None).strftime("%d %b %Y, %H:%M")
+                     if n.get("fecha") is not None else "")
+        if n.get("enlace"):
+            st.markdown(f"**{n['ticker']}** · [{n['titulo']}]({n['enlace']})")
+        else:
+            st.markdown(f"**{n['ticker']}** · {n['titulo']}")
+        st.caption(f"Sentimiento estimado: {etiqueta[n['sentimiento']]} · "
+                   f"{n.get('editor', '')} · {fecha_txt}")
+
+
 # ---------------------------------------------------------------------------
 # 3. GRÁFICOS INTERACTIVOS (Plotly)
 # ---------------------------------------------------------------------------
@@ -814,11 +840,24 @@ elif len(tabla):
     )
 
 
+# ---- 5b-bis. Noticias del portafolio y sus alertas ------------------------
+noticias_portafolio: list[dict] = []
+for _t in tabla.loc[tabla["Veredicto"] != "SIN DATOS", "Ticker"].tolist():
+    _ns = obtener_noticias(_t)
+    noticias_portafolio.extend(_ns)
+    alertas_disparadas.extend(analysis.evaluar_alerta_noticia(_t, _ns))
+
+
 # ---- 5c. Panel de alertas activas -----------------------------------------
 if alertas_disparadas:
     st.subheader("Alertas activas")
     for a in alertas_disparadas:
-        (st.success if a["tipo"] == "COMPRA" else st.error)(a["mensaje"])
+        if a["tipo"] == "COMPRA":
+            st.success(a["mensaje"])
+        elif a["tipo"] == "VENTA":
+            st.error(a["mensaje"])
+        else:
+            st.info(a["mensaje"])
         st.toast(a["mensaje"])
 
     # Envío de notificaciones (una sola vez por combinación de alertas en la sesión)
@@ -949,6 +988,21 @@ else:
         zona_compra=r_sel.get("zona_compra") if r_sel else None,
         zona_venta=r_sel.get("zona_venta") if r_sel else None)
     st.plotly_chart(fig, use_container_width=True)
+
+
+# ---- 5g. Noticias del mercado ---------------------------------------------
+st.divider()
+st.subheader("Noticias del mercado")
+st.caption("Titulares recientes que pueden mover el precio de tus acciones. "
+           "El sentimiento es una estimación por palabras clave, no una recomendación.")
+
+tickers_con_noticias = sorted({n["ticker"] for n in noticias_portafolio})
+if tickers_con_noticias:
+    filtro = st.multiselect("Filtrar por acción:", tickers_con_noticias,
+                            default=tickers_con_noticias)
+    mostrar_noticias([n for n in noticias_portafolio if n["ticker"] in filtro])
+else:
+    mostrar_noticias([])
 
 
 # ---------------------------------------------------------------------------

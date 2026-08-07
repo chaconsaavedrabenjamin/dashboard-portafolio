@@ -166,11 +166,14 @@ def formatear_alertas(alertas: list[dict]) -> str:
     """Convierte una lista de alertas en un cuerpo de mensaje legible."""
     if not alertas:
         return "Sin alertas activas."
-    lineas = ["Se han activado las siguientes alertas de precio:\n"]
+    lineas = ["Se han activado las siguientes alertas:\n"]
     for a in alertas:
-        lineas.append(
-            f"• [{a['tipo']}] {a['ticker']}: "
-            f"precio actual ${a['precio_actual']:,.2f} / objetivo ${a['objetivo']:,.2f}"
-        )
+        if a.get("mensaje"):
+            lineas.append(f"• {a['mensaje']}")
+        else:
+            lineas.append(
+                f"• [{a['tipo']}] {a['ticker']}: "
+                f"precio actual ${a['precio_actual']:,.2f} / objetivo ${a['objetivo']:,.2f}"
+            )
     lineas.append("\n— Dashboard de Portafolio (aviso automático, no es asesoramiento financiero).")
     return "\n".join(lineas)
