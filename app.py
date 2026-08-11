@@ -108,6 +108,17 @@ def estilo_gp(val: float) -> str:
     return f"color: {'#5f9e78' if val >= 0 else '#d6472e'}; font-weight: 700;"
 
 
+def esc(texto) -> str:
+    """Escapa el '$' para que Streamlit no lo interprete como fórmula LaTeX."""
+    return str(texto).replace("$", "\\$")
+
+
+def _stream_sin_latex(gen):
+    """Envuelve un generador de texto escapando '$' (evita el render LaTeX)."""
+    for trozo in gen:
+        yield trozo.replace("$", "\\$")
+
+
 # ---------------------------------------------------------------------------
 # 1b. PUERTA DE ACCESO (login): nada se renderiza sin autenticación
 # ---------------------------------------------------------------------------
@@ -186,6 +197,71 @@ def _datos_para_analista(ticker: str, periodo: str, fuente: str, meses: int) -> 
             lineas.append(f"- [{n.get('sentimiento','')}] {n.get('titulo','')} ({n.get('editor','')})")
 
     return "\n".join(lineas)
+
+
+def _tabla_metricas(ticker: str, periodo: str, fuente: str, meses: int) -> pd.DataFrame:
+    """Ficha ordenada (métrica/valor) de fundamentales + técnico para mostrar en tabla."""
+    def money(x):
+        try:
+            x = float(x)
+            for u, d in ((1e12, "T"), (1e9, "B"), (1e6, "M")):
+                if abs(x) >= u:
+                    return f"${x / u:,.2f}{d}"
+            return f"${x:,.0f}"
+        except Exception:
+            return "—"
+
+    def pct(x):
+        try:
+            return f"{float(x) * 100:.1f}%"
+        except Exception:
+            return "—"
+
+    def num(x):
+        try:
+            return f"{float(x):.2f}"
+        except Exception:
+            return "—"
+
+    fund = obtener_fundamentales(ticker)
+    filas: list[dict] = []
+    def add(m, v):
+        if v not in (None, "", "—"):
+            filas.append({"Métrica": m, "Valor": v})
+
+    add("Empresa", fund.get("nombre"))
+    add("Sector", fund.get("sector"))
+    add("Industria", fund.get("industria"))
+    if fund.get("precio") is not None:
+        add("Precio", f"${float(fund['precio']):,.2f}")
+    add("Capitalización", money(fund.get("market_cap")) if fund.get("market_cap") else None)
+    add("P/E (trailing)", num(fund["pe_trailing"]) if fund.get("pe_trailing") else None)
+    add("P/E (forward)", num(fund["pe_forward"]) if fund.get("pe_forward") else None)
+    add("EV/EBITDA", num(fund["ev_ebitda"]) if fund.get("ev_ebitda") else None)
+    add("Margen operativo", pct(fund["margen_operativo"]) if fund.get("margen_operativo") is not None else None)
+    add("Margen neto", pct(fund["margen_neto"]) if fund.get("margen_neto") is not None else None)
+    add("ROE", pct(fund["roe"]) if fund.get("roe") is not None else None)
+    add("Crecimiento de ingresos", pct(fund["crecimiento_ingresos"]) if fund.get("crecimiento_ingresos") is not None else None)
+    add("Free Cash Flow", money(fund["fcf"]) if fund.get("fcf") else None)
+    add("Deuda/Capital", num(fund["deuda_capital"]) if fund.get("deuda_capital") is not None else None)
+    add("Dividend yield", pct(fund["dividendo_pct"]) if fund.get("dividendo_pct") is not None else None)
+    add("Beta", num(fund["beta"]) if fund.get("beta") is not None else None)
+    if fund.get("objetivo_analistas"):
+        add("PT consenso analistas", f"${float(fund['objetivo_analistas']):,.2f}")
+    add("Consenso analistas", str(fund["recomendacion_analistas"]).upper() if fund.get("recomendacion_analistas") else None)
+
+    df, _ = descargar_historico(ticker, periodo, fuente)
+    if df is not None and not df.empty:
+        ind = analysis.enriquecer_con_indicadores(df)
+        an = analysis.analizar_accion(ind)
+        r = analysis.analizar_rango(ind, meses)
+        add("Veredicto técnico", an["veredicto"])
+        add("RSI (14)", f"{an['rsi']:.0f}")
+        if r:
+            add(f"Rango {meses} meses", f"${r['min']:,.2f} – ${r['max']:,.2f}")
+            add("Puntaje compra / venta", f"{r['puntaje_compra']}/100 · {r['puntaje_venta']}/100")
+
+    return pd.DataFrame(filas)
 
 
 def mostrar_noticias(noticias: list[dict], maximo: int = 12) -> None:
@@ -557,7 +633,7 @@ def pagina_proyecciones() -> None:
                 st.success(f"{len(listos)} acción(es) en zona de compra: "
                            f"{', '.join(listos['Ticker'])}.")
                 for _, r in listos.iterrows():
-                    st.info(f"**{r['Ticker']}** — {r['Justificación']}")
+                    st.info(esc(f"**{r['Ticker']}** — {r['Justificación']}"))
             else:
                 st.caption("Ninguna está aún en zona de compra. Sigue monitoreando.")
 
@@ -579,10 +655,18 @@ def pagina_proyecciones() -> None:
                 key="exp_modelo")
             if st.button("Generar análisis", type="primary", key="btn_exp") and tk:
                 with st.spinner(f"Reuniendo datos de {tk}…"):
+                    tabla_m = _tabla_metricas(tk, periodo, fuente, meses)
                     datos = _datos_para_analista(tk, periodo, fuente, meses)
                 st.divider()
+                st.markdown(f"#### {tk} · Ficha de datos clave")
+                if not tabla_m.empty:
+                    st.dataframe(tabla_m, hide_index=True, use_container_width=True)
+                else:
+                    st.caption("Sin fundamentales disponibles ahora mismo; el informe se "
+                               "basará en el conocimiento del modelo y el técnico.")
+                st.markdown("#### Informe del analista")
                 try:
-                    st.write_stream(ai_analyst.analizar_stream(tk, datos, modelo))
+                    st.write_stream(_stream_sin_latex(ai_analyst.analizar_stream(tk, datos, modelo)))
                 except Exception as exc:
                     st.error(f"No se pudo generar el análisis: {exc}")
             st.caption("El informe lo genera un modelo de IA a partir de datos públicos; "
@@ -940,12 +1024,12 @@ if alertas_disparadas:
     st.subheader("Alertas activas")
     for a in alertas_disparadas:
         if a["tipo"] == "COMPRA":
-            st.success(a["mensaje"])
+            st.success(esc(a["mensaje"]))
         elif a["tipo"] == "VENTA":
-            st.error(a["mensaje"])
+            st.error(esc(a["mensaje"]))
         else:
-            st.info(a["mensaje"])
-        st.toast(a["mensaje"])
+            st.info(esc(a["mensaje"]))
+        st.toast(esc(a["mensaje"]))
 
     # Envío de notificaciones (una sola vez por combinación de alertas en la sesión)
     if enviar_notificacion:
@@ -1056,9 +1140,9 @@ else:
                   f"-{r_sel['dist_max_pct']:.1f}% hasta ahí", delta_color="off")
         s4.metric(f"Mínimo {meses}m", f"${r_sel['min']:,.2f}",
                   f"+{r_sel['dist_min_pct']:.1f}% desde ahí", delta_color="off")
-        st.caption(
+        st.caption(esc(
             f"**Zona de compra:** ${r_sel['zona_compra'][0]:,.2f} – ${r_sel['zona_compra'][1]:,.2f}"
-            f"   ·   **Zona de venta:** ${r_sel['zona_venta'][0]:,.2f} – ${r_sel['zona_venta'][1]:,.2f}")
+            f"   ·   **Zona de venta:** ${r_sel['zona_venta'][0]:,.2f} – ${r_sel['zona_venta'][1]:,.2f}"))
 
     d1, d2, d3 = st.columns([1, 1, 2])
     color = COLOR_VEREDICTO.get(fila_sel["Veredicto"], "#78909c")
@@ -1067,7 +1151,7 @@ else:
         f"text-align:center;color:#0e1117;font-weight:800;font-size:1.3rem;'>"
         f"{fila_sel['Veredicto']}</div>", unsafe_allow_html=True)
     d2.metric("RSI (14)", f"{fila_sel['RSI']:.0f}" if pd.notna(fila_sel['RSI']) else "—")
-    d3.info(f"Recomendación: {fila_sel['Justificación']}")
+    d3.info(esc(f"Recomendación: {fila_sel['Justificación']}"))
 
     fig = construir_grafico(
         historicos[ticker_sel], ticker_sel,
