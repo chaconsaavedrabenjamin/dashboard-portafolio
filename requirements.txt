@@ -15,3 +15,5 @@ certifi>=2023.7.22
 # Guardado permanente de la cartera en Google Sheets (por usuario).
 gspread>=6.0
 google-auth>=2.0
+# Análisis experto con Claude (sección Proyecciones → Análisis experto).
+anthropic>=0.69

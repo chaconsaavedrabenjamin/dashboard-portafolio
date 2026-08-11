@@ -24,6 +24,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+import ai_analyst
 import analysis
 import auth
 import branding
@@ -134,6 +135,57 @@ def obtener_info_fundamental(ticker: str) -> dict:
 @st.cache_data(ttl=30 * 60, show_spinner=False)
 def obtener_noticias(ticker: str) -> list[dict]:
     return analysis.obtener_noticias(ticker)
+
+
+@st.cache_data(ttl=60 * 60, show_spinner=False)
+def obtener_fundamentales(ticker: str) -> dict:
+    return analysis.obtener_fundamentales(ticker)
+
+
+def _datos_para_analista(ticker: str, periodo: str, fuente: str, meses: int) -> str:
+    """Reúne fundamentales + técnico + noticias en un texto para el analista IA."""
+    lineas: list[str] = []
+
+    fund = obtener_fundamentales(ticker)
+    etiquetas = {
+        "nombre": "Nombre", "sector": "Sector", "industria": "Industria",
+        "precio": "Precio actual ($)", "market_cap": "Capitalización",
+        "pe_trailing": "P/E (trailing)", "pe_forward": "P/E (forward)", "peg": "PEG",
+        "ev_ebitda": "EV/EBITDA", "margen_bruto": "Margen bruto", "margen_operativo": "Margen operativo",
+        "margen_neto": "Margen neto", "roe": "ROE", "crecimiento_ingresos": "Crecimiento de ingresos",
+        "fcf": "Free Cash Flow", "deuda_total": "Deuda total", "deuda_capital": "Deuda/Capital",
+        "dividendo_pct": "Dividend yield", "beta": "Beta",
+        "objetivo_analistas": "Precio objetivo medio (consenso analistas)",
+        "recomendacion_analistas": "Consenso analistas",
+    }
+    if fund:
+        lineas.append("FUNDAMENTALES (Yahoo Finance):")
+        for k, v in fund.items():
+            lineas.append(f"- {etiquetas.get(k, k)}: {v}")
+    else:
+        lineas.append("FUNDAMENTALES: no disponibles ahora mismo (usa tu conocimiento del sector).")
+
+    df, _ = descargar_historico(ticker, periodo, fuente)
+    if df is not None and not df.empty:
+        ind = analysis.enriquecer_con_indicadores(df)
+        an = analysis.analizar_accion(ind)
+        r = analysis.analizar_rango(ind, meses)
+        lineas.append("")
+        lineas.append("TÉCNICO:")
+        lineas.append(f"- Precio ${an['precio']:.2f} · RSI(14) {an['rsi']:.0f} · Veredicto técnico: {an['veredicto']}")
+        if r:
+            lineas.append(f"- Rango {meses}m: mín ${r['min']:.2f} / máx ${r['max']:.2f} "
+                          f"(posición {r['posicion_pct']:.0f}% del rango)")
+            lineas.append(f"- Puntaje compra {r['puntaje_compra']}/100 · venta {r['puntaje_venta']}/100")
+
+    ns = obtener_noticias(ticker)
+    if ns:
+        lineas.append("")
+        lineas.append("NOTICIAS RECIENTES (con sentimiento estimado):")
+        for n in ns[:6]:
+            lineas.append(f"- [{n.get('sentimiento','')}] {n.get('titulo','')} ({n.get('editor','')})")
+
+    return "\n".join(lineas)
 
 
 def mostrar_noticias(noticias: list[dict], maximo: int = 12) -> None:
@@ -364,7 +416,8 @@ def pagina_proyecciones() -> None:
         "Fuente de datos", options=list(_ETIQUETAS_FUENTE.keys()),
         format_func=lambda k: _ETIQUETAS_FUENTE[k], index=0, key="proy_fuente")
 
-    tab_desc, tab_seg = st.tabs(["Descubrir oportunidades", "Mi seguimiento"])
+    tab_desc, tab_seg, tab_exp = st.tabs(
+        ["Descubrir oportunidades", "Mi seguimiento", "Análisis experto (IA)"])
 
     # ---------------- Descubrir oportunidades ----------------
     with tab_desc:
@@ -507,6 +560,33 @@ def pagina_proyecciones() -> None:
                     st.info(f"**{r['Ticker']}** — {r['Justificación']}")
             else:
                 st.caption("Ninguna está aún en zona de compra. Sigue monitoreando.")
+
+    # ---------------- Análisis experto (IA) ----------------
+    with tab_exp:
+        st.markdown("Informe de un **analista senior de renta variable** (IA) sobre una "
+                    "acción de EE. UU., apoyado en fundamentales, técnico y noticias.")
+        if not ai_analyst.configurado():
+            st.info("Para activar el análisis experto, añade `ANTHROPIC_API_KEY` en los "
+                    "secrets (se obtiene en platform.claude.com). Tiene un pequeño coste por uso.")
+        else:
+            ec1, ec2 = st.columns([2, 1])
+            tk = ec1.text_input("Ticker a analizar:", value="AAPL",
+                                key="exp_ticker").strip().upper()
+            modelo = ec2.selectbox(
+                "Modelo:", ["claude-opus-4-8", "claude-sonnet-5"],
+                format_func=lambda m: {"claude-opus-4-8": "Opus 4.8 (máxima calidad)",
+                                       "claude-sonnet-5": "Sonnet 5 (más económico)"}[m],
+                key="exp_modelo")
+            if st.button("Generar análisis", type="primary", key="btn_exp") and tk:
+                with st.spinner(f"Reuniendo datos de {tk}…"):
+                    datos = _datos_para_analista(tk, periodo, fuente, meses)
+                st.divider()
+                try:
+                    st.write_stream(ai_analyst.analizar_stream(tk, datos, modelo))
+                except Exception as exc:
+                    st.error(f"No se pudo generar el análisis: {exc}")
+            st.caption("El informe lo genera un modelo de IA a partir de datos públicos; "
+                       "no es asesoramiento financiero.")
 
 
 # ---------------------------------------------------------------------------

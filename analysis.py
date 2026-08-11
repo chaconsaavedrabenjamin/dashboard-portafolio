@@ -234,6 +234,40 @@ def obtener_info_fundamental(ticker: str) -> dict:
         return {"nombre": ticker, "sector": "N/D"}
 
 
+def obtener_fundamentales(ticker: str) -> dict:
+    """Métricas fundamentales clave (de Yahoo Finance) para el análisis experto."""
+    try:
+        info = yf.Ticker(ticker).info
+    except Exception:
+        return {}
+    if not isinstance(info, dict):
+        return {}
+    campos = {
+        "nombre": info.get("longName"),
+        "sector": info.get("sector"),
+        "industria": info.get("industry"),
+        "precio": info.get("currentPrice") or info.get("regularMarketPrice"),
+        "market_cap": info.get("marketCap"),
+        "pe_trailing": info.get("trailingPE"),
+        "pe_forward": info.get("forwardPE"),
+        "peg": info.get("pegRatio"),
+        "ev_ebitda": info.get("enterpriseToEbitda"),
+        "margen_bruto": info.get("grossMargins"),
+        "margen_operativo": info.get("operatingMargins"),
+        "margen_neto": info.get("profitMargins"),
+        "roe": info.get("returnOnEquity"),
+        "crecimiento_ingresos": info.get("revenueGrowth"),
+        "fcf": info.get("freeCashflow"),
+        "deuda_total": info.get("totalDebt"),
+        "deuda_capital": info.get("debtToEquity"),
+        "dividendo_pct": info.get("dividendYield"),
+        "beta": info.get("beta"),
+        "objetivo_analistas": info.get("targetMeanPrice"),
+        "recomendacion_analistas": info.get("recommendationKey"),
+    }
+    return {k: v for k, v in campos.items() if v is not None}
+
+
 # ---------------------------------------------------------------------------
 # 3. LÓGICA DE DECISIÓN (4 criterios -> veredicto)
 # ---------------------------------------------------------------------------
